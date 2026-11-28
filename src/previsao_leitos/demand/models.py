@@ -144,6 +144,31 @@ class QuantileGBDTForecaster:
         )
 
 
+class ExogenousDeltaForecaster(QuantileGBDTForecaster):
+    """Delta-first: prevê a mudança usando apenas features exógenas (F36).
+
+    Mesma arquitetura do campeão (`y_origin + delta`), mas remove as features de
+    âncora/autoregressivas (`y_origin`, `y_roll4`, `y_roll12`, `y_dev_roll12`) do
+    treino. O objetivo é forçar o modelo a extrair sinal de chuva/API/exposição,
+    impedindo que ele apenas reproduza a persistência.
+    """
+
+    ANCHOR_COLS: frozenset[str] = frozenset(
+        {"y_origin", "y_roll4", "y_roll12", "y_dev_roll12"}
+    )
+
+    @property
+    def model_name(self) -> str:
+        return "delta_first_exo"
+
+    def fit(
+        self, train_df: pl.DataFrame, feature_cols: Sequence[str]
+    ) -> ExogenousDeltaForecaster:
+        exogenous = tuple(col for col in feature_cols if col not in self.ANCHOR_COLS)
+        super().fit(train_df, exogenous)
+        return self
+
+
 class NegativeBinomialHurdleForecaster:
     """Modelo de Contagem Hurdle / Binomial Negativa (statsmodels) para agravos esparsos (Onda 2).
 

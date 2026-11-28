@@ -20,6 +20,7 @@ from previsao_leitos.demand.baselines import (
 from previsao_leitos.demand.calibration import ConformalFloodCalibrator
 from previsao_leitos.demand.models import (
     DemandForecaster,
+    ExogenousDeltaForecaster,
     NegativeBinomialHurdleForecaster,
     PooledRidgeDeltaForecaster,
     QuantileGBDTForecaster,
@@ -91,6 +92,16 @@ def _ensemble_top3() -> DemandForecaster:
             ("ridge_pooled", _ridge_pooled),
             ("f041_local_level", _two_stage_local_level),
         )
+    )
+
+
+def _delta_first() -> ExogenousDeltaForecaster:
+    return ExogenousDeltaForecaster(
+        monotone_positive_prefixes=_GBDT_MONO_POS,
+        monotone_negative_prefixes=("frac_floresta",),
+        max_iter=120,
+        max_depth=5,
+        random_state=42,
     )
 
 
@@ -186,6 +197,16 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         fit_mode="train_cal",
         factory=lambda: ConformalFloodCalibrator(base_model=_gbdt_v1()),
         description="Challenger: GBDT monotônico + conformal estático (2023).",
+    ),
+    CandidateSpec(
+        name="delta_first",
+        family="gbdt+delta-exo",
+        fit_mode="plain",
+        factory=_delta_first,
+        description=(
+            "F36: mesma arquitetura do campeão, sem features de âncora; "
+            "força o uso de chuva/API para prever a mudança."
+        ),
     ),
     CandidateSpec(
         name="gbdt_agaci",
