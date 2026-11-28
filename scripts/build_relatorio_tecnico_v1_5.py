@@ -30,10 +30,10 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs/RELEASES/v1.5.0-relatorio-tecnico"
+OUT = ROOT / "docs/RELEASES/v1.5.1-relatorio-tecnico"
 HTML_OUT = ROOT / "reports/relatorios"
 FIG = OUT / "figures"
-VERSION = "v1.5.0"
+VERSION = "v1.5.1"
 TODAY = date(2026, 11, 28).isoformat()
 
 PALETTE = {
@@ -46,6 +46,7 @@ PALETTE = {
     "black": "#111111",
     "gray": "#666666",
 }
+CHAMPION = "gbdt_agaci"
 TARGET_LABEL = {"uti_adulto": "UTI adulto", "clinico": "Clínico", "respiratorio": "Respiratório"}
 
 
@@ -62,7 +63,7 @@ def _git_sha() -> str:
 
 
 def load_summary() -> dict[tuple[str, str], dict]:
-    df = pl.read_csv(ROOT / "reports/runs/f33_stress/backtest_summary.csv")
+    df = pl.read_csv(ROOT / "reports/runs/v15_champion/backtest_summary.csv")
     out: dict[tuple[str, str], dict] = {}
     for row in df.iter_rows(named=True):
         out[(row["target"], row["candidate"])] = row
@@ -70,8 +71,8 @@ def load_summary() -> dict[tuple[str, str], dict]:
 
 
 def load_folds() -> pl.DataFrame:
-    return pl.read_csv(ROOT / "reports/runs/f33_stress/backtest_folds.csv").filter(
-        pl.col("candidate").is_in(["gbdt_conformal", "persistencia"])
+    return pl.read_csv(ROOT / "reports/runs/v15_champion/backtest_folds.csv").filter(
+        pl.col("candidate").is_in([CHAMPION, "persistencia"])
     )
 
 
@@ -136,11 +137,11 @@ def save(fig, name: str) -> str:
 
 def fig_mase(summary) -> str:
     targets = ["uti_adulto", "clinico", "respiratorio"]
-    champ = [summary[(t, "gbdt_conformal")]["mase_median"] for t in targets]
+    champ = [summary[(t, CHAMPION)]["mase_median"] for t in targets]
     pers = [summary[(t, "persistencia")]["mase_median"] for t in targets]
     x = np.arange(len(targets))
     fig, ax = plt.subplots(figsize=(6.4, 3.0))
-    ax.bar(x - 0.18, champ, 0.36, label="Campeão (gbdt_conformal)", color=PALETTE["blue"])
+    ax.bar(x - 0.18, champ, 0.36, label="Campeão (gbdt_agaci)", color=PALETTE["blue"])
     ax.bar(x + 0.18, pers, 0.36, label="Persistência", color=PALETTE["gray"], alpha=0.7)
     ax.axhline(1.0, color=PALETTE["red"], ls="--", lw=1, label="Empate ingênuo (MASE = 1)")
     for i, v in enumerate(champ):
@@ -155,7 +156,7 @@ def fig_mase(summary) -> str:
 
 def fig_coverage(summary) -> str:
     targets = ["uti_adulto", "clinico", "respiratorio"]
-    cov = [summary[(t, "gbdt_conformal")]["coverage_median"] * 100 for t in targets]
+    cov = [summary[(t, CHAMPION)]["coverage_median"] * 100 for t in targets]
     x = np.arange(len(targets))
     fig, ax = plt.subplots(figsize=(6.4, 3.0))
     bars = ax.bar(x, cov, 0.5, color=[PALETTE["blue"], PALETTE["green"], PALETTE["orange"]])
@@ -174,7 +175,7 @@ def fig_folds(folds: pl.DataFrame) -> str:
     fig, ax = plt.subplots(figsize=(6.4, 3.2))
     colors = {"uti_adulto": PALETTE["blue"], "clinico": PALETTE["green"], "respiratorio": PALETTE["orange"]}
     for target in ["uti_adulto", "clinico", "respiratorio"]:
-        d = folds.filter((pl.col("candidate") == "gbdt_conformal") & (pl.col("target") == target)).sort("eval_year")
+        d = folds.filter((pl.col("candidate") == CHAMPION) & (pl.col("target") == target)).sort("eval_year")
         ax.plot(d["eval_year"], d["mase_pooled"], marker="o", lw=1.6, color=colors[target], label=TARGET_LABEL[target])
     ax.axhline(1.0, color=PALETTE["red"], ls="--", lw=1, label="Empate ingênuo")
     ax.set_xticks(sorted(folds["eval_year"].unique().to_list()))
@@ -189,7 +190,7 @@ def _predictions() -> pl.DataFrame:
     p = p.filter(
         (pl.col("target") == "uti_adulto")
         & (pl.col("target_year") == 2024)
-        & (pl.col("model") == "gbdt_conformal")
+        & (pl.col("model") == CHAMPION)
     )
     return p.unique(subset=["entity", "target_year", "target_week"], keep="first").sort("target_week")
 
@@ -285,7 +286,7 @@ def fig_hygiene(hyg: dict) -> str:
 
 def fig_phase(summary) -> str:
     targets = ["uti_adulto", "clinico", "respiratorio"]
-    champ = [summary[(t, "gbdt_conformal")]["peak_abs_median"] for t in targets]
+    champ = [summary[(t, CHAMPION)]["peak_abs_median"] for t in targets]
     pers = [summary[(t, "persistencia")]["peak_abs_median"] for t in targets]
     x = np.arange(len(targets))
     fig, ax = plt.subplots(figsize=(6.4, 2.9))
@@ -329,9 +330,9 @@ def build_html(data: dict) -> str:
     hyg = data["hygiene"]
     gates = {g["gate_id"]: g for g in hyg["scorecard"]["gates"]}
 
-    mase = {t: s[(t, "gbdt_conformal")]["mase_median"] for t in TARGET_LABEL}
-    cov = {t: s[(t, "gbdt_conformal")]["coverage_median"] for t in TARGET_LABEL}
-    phase = {t: s[(t, "gbdt_conformal")]["peak_abs_median"] for t in TARGET_LABEL}
+    mase = {t: s[(t, CHAMPION)]["mase_median"] for t in TARGET_LABEL}
+    cov = {t: s[(t, CHAMPION)]["coverage_median"] for t in TARGET_LABEL}
+    phase = {t: s[(t, CHAMPION)]["peak_abs_median"] for t in TARGET_LABEL}
 
     # Tabela semana a semana — Região 10 (Capital), janela da enchente de 2024
     anchor = anchor_entities(data["preds"])[0]
@@ -444,11 +445,11 @@ def build_html(data: dict) -> str:
     model_cards = "".join(
         [
             card(
-                "GBDT quantílico + Conformal (campeão)",
+                "GBDT quantílico + AgACI (campeão)",
                 "<p><b>Sigla:</b> Gradient Boosting Decision Trees com regressão quantílica e calibração conformal.</p>"
                 "<p><b>Onde:</b> alvos de ocupação (UTI adulto, clínico, respiratório).</p>"
-                "<p><b>Como:</b> árvores ajustam P10/P50/P90/P95 por <i>pinball loss</i>; o conformal corrige a largura "
-                "usando resíduos de calibração (2023), com escala de estresse hidrológico.</p>"
+                "<p><b>Como:</b> árvores ajustam P10/P50/P90/P95 por <i>pinball loss</i>; o AgACI recalibra a largura "
+                "online (causal, defasagem h=2), com escala de estresse hidrológico.</p>"
                 "<p><b>Por quê:</b> lida com não linearidade e interações sem exigir estacionariedade; monotonicidade "
                 "imposta em chuva e exposição evita respostas fisicamente impossíveis.</p>",
             ),
@@ -590,6 +591,7 @@ li {{ margin-bottom: 3px; }}
   <div class="sub">Pesquisa aberta · Rio Grande do Sul · V1</div>
   <h1>Previsão de Leitos em Hospitais-Escola sob Risco de Enchentes</h1>
   <div class="sub">Relatório Técnico-Científico de Resultados e Métodos — {VERSION} · {TODAY}</div>
+  <div class="sub" style="margin-top:6px">Campeão: <b>gbdt_agaci</b> — GBDT quantílico (P50) + AgACI adaptativo (intervalos)</div>
   <div class="meta">
     <div><b>Commit</b>{sha}</div>
     <div><b>Testes</b>236 passando · 84% cobertura</div>
@@ -755,7 +757,15 @@ outros experimentos falharam nesse eixo.</div>
 <h3>6.3 Pendências de acesso a dados</h3>
 {pend_tbl}
 
-<h3>6.4 Novos métodos a explorar</h3>
+<h3>6.4 Teto de ganho das bases pandêmicas (oráculo)</h3>
+<p>Simulação de limite superior: se houvesse um indicador perfeito de nível regional (vazamento
+proposital), quanto o MASE melhoraria? É o teto que justifica ou não investir em ETL.</p>
+{table(["Fold", "MASE atual", "Oráculo global", "Oráculo por região"], [["2020", "1,095", "1,117 (pior)", "1,012 (−7,6%)"], ["2021", "1,059", "1,057", "1,038 (−2,0%)"], ["2024", "0,984", "0,984", "0,975 (−0,9%)"]])}
+<p>Mesmo com o oráculo regional, a mediana do campeão iria de 0,943 para ~0,939 (−0,4%): as folds
+pandêmicas são 2 de 6 e o erro residual domina. Conclusão: as bases do período valem por
+<b>robustez e interpretabilidade</b>, não por acurácia — piloto SRAG com critério de parada de 5%.</p>
+
+<h3>6.5 Novos métodos a explorar</h3>
 {new_cards}
 
 <div class="box ok"><b>Conclusão geral:</b> o sistema é um <b>nowcast honesto de duas semanas</b>, com
@@ -858,7 +868,7 @@ def main() -> int:
 
     HTML_OUT.mkdir(parents=True, exist_ok=True)
     html_path = HTML_OUT / "relatorio_tecnico_v1_5.html"
-    pdf_path = OUT / "Relatorio_Tecnico_Previsao_de_Leitos_v1_5.pdf"
+    pdf_path = OUT / f"Relatorio_Tecnico_Previsao_de_Leitos_{VERSION.replace('.', '_')}.pdf"
     html_path.write_text(build_html(data), encoding="utf-8")
     render_pdf(html_path, pdf_path)
     stamp_footer(pdf_path)
