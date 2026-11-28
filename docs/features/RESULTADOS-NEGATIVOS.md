@@ -28,6 +28,7 @@ monotônicas.
 | **F36 — Delta-first exógeno (clínico)** | `--models delta_first` | ΔR² 0,160 (vs 0,225) e MAE pior em 3/6 folds | ❌ | Substituir a âncora piora; sinal exógeno é complementar. Blend fixo (−3,1% MAE) piora 3 folds; próximo passo é stacking condicional ([36](36-delta-first-clinico.md)) |
 | **F37 — Stacking condicional** | `--models stacked_delta` | ΔR² 0,238 (< 0,25) e MAE pior em 3/6 folds | ❌ | Melhora mediana e folds pandêmicas, mas não uniformemente; empilhar só P50 com intervalos AgACI é o próximo passo ([37](37-stacking-condicional.md)) |
 | **F37b — Stacking com AgACI + gate de volatilidade** | `--models stacked_delta_agaci` | ΔR² 0,241 (< 0,25) e MAE pior em 2/6 folds | ❌ | MASE 0,9109 (−1,45%) e cobertura mantida, mas critério estrito falha por margem mínima ([38](38-analise-vif-g3-forense-b1b2.md)) |
+| **F38b — Remover features colineares (G1)** | 3 estáticas derivadas | VIF 12,99→2,05, mas MASE +0,6% (clínico) e ΔR² −24% (UTI) | ❌ | Colinearidade ≠ redundância; o FAIL do G1 é estrutural e não deve ser corrigido removendo features ([38](38-analise-vif-g3-forense-b1b2.md)) |
 
 > **F23 (momentum de internações)** foi **parcialmente aceito** (ganho em respiratório, `−5,7%`
 > no F04.1) e **permanece** como flag opt-in `--admissions-momentum`.

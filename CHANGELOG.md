@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **F38b — remover features colineares (rejeitado):** remover `indice_aterro_varzea`, `exposicao_aterro_ativa` e `severidade_hidro_f03_oof` derruba o VIF de 12,99 para 2,05, mas piora o MASE (+0,6% clínico) e o ΔR² (−24% UTI). Colinearidade não implica redundância: o G1 é estrutural e não deve ser "corrigido" removendo features.
 - **Análise G1/G3 + prova forense + B1+B2 (F38):** G1 cai de VIF 12,99 para 2,05 (PASS) ao remover 3 estáticas derivadas; G3 não é VIF — é dado (estabelecimentos sem cama). Prova forense: corr(pred, y_origin)=0,9993 > corr(pred, observado)=0,9955 (UTI copia t−2). B1+B2 (`stacked_delta_agaci`) melhora MASE para 0,9109 e mantém cobertura, mas ΔR² 0,241 < 0,25 → rejeitado por margem mínima.
 - **Relatório de ideias de mudança e melhoria:** `docs/IDEIAS-MELHORIA.md` — priorização por impacto × esforço (SIVEP, P50 stacking, timing do pico, avaliação por ΔR²/fase, V2 incremental), com metas e critérios de parada. Fundamentado nos achados F33–F37.
 - **Stacking condicional (F37, rejeitado):** `stacked_delta` escolhe o peso campeão×delta na calibração. Melhora a mediana (MASE 0,9219; ΔR² 0,238) e as folds pandêmicas, mas falha o critério (ΔR² < 0,25 e MAE pior em 3 folds). Documentado em `RESULTADOS-NEGATIVOS`.

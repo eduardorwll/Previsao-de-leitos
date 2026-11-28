@@ -91,3 +91,21 @@ do piso de 0,25 e o MAE piora em duas folds (2022 e 2023) por 0,2 leitos/semana.
 - Testes: `tests/unit/test_demand_delta_first.py`.
 - Régua: `reports/runs/f37b_clinico`.
 - Registro: `RESULTADOS-NEGATIVOS` (F37b).
+
+## 7. F38b — remover features colineares (rejeitado)
+
+Testado remover `indice_aterro_varzea`, `exposicao_aterro_ativa` e
+`severidade_hidro_f03_oof` (VIF 12,99 → 2,05). Régua 6 folds, 3 alvos:
+
+| Alvo | MASE base | MASE sem 3 features | ΔR² base | ΔR² sem 3 |
+| :--- | ---: | ---: | ---: | ---: |
+| UTI adulto | 0,9434 | 0,9406 | 0,078 | **0,059** |
+| Clínico | 0,9243 | **0,9302** | 0,225 | 0,226 |
+| Respiratório | 0,8662 | 0,8638 | 0,189 | 0,195 |
+
+**Veredito: REJEITADO.** MASE piora em clínico (+0,6%) e ΔR² cai em UTI (−24%
+relativo). **Colinearidade ≠ redundância**: as estáticas são colineares porque medem
+a mesma exposição geográfica, mas carregam sinal útil. O FAIL do G1 é estrutural
+(N_eff = 30 regiões) e **não deve ser corrigido removendo features** — o correto é
+aceitá-lo como diagnóstico, ou regularizar (ridge), ou restringir o gate às features
+dinâmicas. Código revertido; modelo inalterado.
