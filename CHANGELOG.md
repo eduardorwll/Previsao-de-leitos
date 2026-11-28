@@ -8,6 +8,9 @@ Primeira release executável: um comando roda 13 modelos em 4 alvos, compara lei
 observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
+### Changed
+- **Campeão passa a ser `gbdt_agaci`** (camada de intervalos adaptativa). O P50 é idêntico ao `gbdt_conformal` (mesmo `_gbdt_v1`), então o MASE não muda (0,9434 em UTI adulto); a cobertura mediana sobe de 0,768 para **0,814**, e nas folds pandêmicas de 0,599/0,626 para **0,793/0,803**. `gbdt_conformal` permanece como challenger.
+
 ### Added
 - **Estudo F34 — pandemia e viés de UTI:** folds 2020–2021 são extrapolação de regime (choque de 1,83× no estado; treino termina em 2018/2019), não viés de capacidade (Spearman erro × déficit CNES = −0,035). AgACI já corrige a cobertura (0,599→0,793 em 2020) sem mudar o P50. Documento inclui guia de bases do período (SRAG, leitos COVID, vacinação, OxCGRT, mobilidade) com critérios de aceitação e guardas de vazamento.
 - **Relatório Técnico v1.5.0 (PDF, 26 páginas):** resultados e métodos atuais com 7 figuras em 300 DPI (Okabe-Ito), capa editorial, 6 capítulos e tabela explícita de limitações × contornos × status. Gerado por `scripts/build_relatorio_tecnico_v1_5.py` a partir de artefatos reais (`reports/runs/f33_stress`, higiene v3 e previsões ex-ante 2024). Saída em `docs/RELEASES/v1.5.0-relatorio-tecnico/`.

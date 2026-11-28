@@ -131,7 +131,41 @@ do regime é feita depois de ver o resultado.
 Antes da integração completa, rodar um **teste oráculo** com a ocupação UTI COVID em `t−2`
 (se obtida) para estimar o teto de ganho — evita meses de ETL para um ganho marginal.
 
-## 8. O que não fazer
+## 8. Custo-benefício de consumir as bases (teste oráculo)
+
+Antes de investir em ETL, medi o **teto de ganho**: se tivéssemos um indicador perfeito de nível
+(oráculo), quanto o MASE melhoraria? O oráculo usa o erro médio do próprio ano de avaliação —
+é vazamento por construção, portanto serve apenas como **limite superior**.
+
+| Fold | MASE atual | Oráculo: viés global | Oráculo: viés por região |
+| :--- | ---: | ---: | ---: |
+| 2020 | 1,095 | 1,117 (pior) | **1,012** (−7,6%) |
+| 2021 | 1,059 | 1,057 | 1,038 (−2,0%) |
+| 2024 | 0,984 | 0,984 | 0,975 (−0,9%) |
+
+O oráculo **global** piora 2020 porque o viés é heterogêneo entre regiões; o oráculo **por região**
+é o limite realista de um indicador regional.
+
+**Consequência para a métrica do campeão:** com o oráculo regional, as folds passariam a
+`0,822 / 1,012 / 1,038 / 0,902 / 0,895 / 0,975`; a **mediana** iria de 0,943 para ~0,939 —
+**−0,4%**. Ou seja, mesmo com um indicador perfeito, o ganho de MASE é pequeno, porque as folds
+pandêmicas são 2 de 6 e o erro residual (não-viés) domina.
+
+| Dimensão | Ganho estimado | Custo |
+| :--- | :--- | :--- |
+| Acurácia pontual (MASE) | ≈0,4% na mediana; até 7,6% na fold 2020 | Alto (4 bases, ETL, lag, LGPD) |
+| Cobertura/incerteza | Já resolvido pelo AgACI (0,79–0,80) | Zero |
+| Robustez a novas pandemias | Alto (não mensurável hoje) | Alto |
+| Decomposição COVID × não-COVID | Alto (interpretabilidade) | Alto |
+| Transferência para V2 | Médio | Médio |
+
+**Decisão recomendada:** não consumir o guia inteiro em busca de acurácia. Fazer um **piloto
+barato** — apenas SRAG (SIVEP) no RS, 2020–2021 — com teste oráculo/two-stage. Critério de parada:
+se o ganho de MASE na fold 2020 for **< 5%** ou o atraso de publicação impedir `t−2`, encerrar e
+registrar como resultado negativo. O valor remanescente das bases é de **robustez e
+interpretabilidade**, não de métrica.
+
+## 9. O que não fazer
 
 - Não incluir `ano` ou dummy de regime como feature: não há suporte no treino e vira
   extrapolação disfarçada.

@@ -55,7 +55,7 @@ compara leitos observados e preditos e emite um relatório em PDF.
 
 ## Modelo vs. realidade
 
-Comparação direta entre o **campeão `gbdt_conformal`** (linha laranja, com banda de incerteza
+Comparação direta entre o **campeão `gbdt_agaci`** (P50 idêntico ao `gbdt_conformal`, intervalos adaptativos) (linha laranja, com banda de incerteza
 P10–P90) e a **medição factual observada** (linha preta, SIH-SUS) nas 30 regiões de saúde do RS
 no ano de auditoria (`2024`):
 

@@ -185,8 +185,7 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         family="gbdt+conformal",
         fit_mode="train_cal",
         factory=lambda: ConformalFloodCalibrator(base_model=_gbdt_v1()),
-        is_champion=True,
-        description="Campeão V1 auditado: GBDT monotônico + conformal (2023).",
+        description="Challenger: GBDT monotônico + conformal estático (2023).",
     ),
     CandidateSpec(
         name="gbdt_agaci",
@@ -194,7 +193,11 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         fit_mode="cal_only",
         factory=_gbdt_agaci,
         online=True,
-        description="Campeão V1 + AgACI adaptativo normalizado por CNES (recalibra em 2024).",
+        is_champion=True,
+        description=(
+            "Campeão: GBDT + AgACI adaptativo (intervalos online, causal h=2). "
+            "P50 idêntico ao conformal estático; cobertura ~80% em todos os regimes."
+        ),
     ),
     CandidateSpec(
         name="gbdt_spci",

@@ -40,7 +40,7 @@ monotônicas.
 | `fetch_noaa_roni_monthly`, `fetch_noaa_soi_monthly`, `fetch_bom_rnino_weekly` | `ingestion/wave2a_clients.py` | Idem |
 | Joins RONI/SOI/BOM/dengue + colunas de memória do choque | `scripts/build_rs_modeling_panel.py` | Painel mais limpo |
 
-**Mantido (melhores métodos):** `gbdt_conformal` (campeão), `parse_noaa_oni_table` /
+**Mantido (melhores métodos):** `gbdt_agaci` (campeão; P50 idêntico ao `gbdt_conformal`), `parse_noaa_oni_table` /
 `build_causal_enso_weekly_features` (ENSO **ONI**, que alimenta `el_nino_intensity`), hidrologia de
 enchente, conformal (`Flood`/`AgACI`/`SPCI`), `PyMC` hierárquico, `SimPy`/`pareto`, LOS com riscos
 competitivos agregado, régua de backtest, catraca e dossiê M1.
