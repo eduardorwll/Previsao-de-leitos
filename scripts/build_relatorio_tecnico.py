@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Gera o Relatório Técnico-Científico v1.5.0 em PDF (padrão oficial do projeto).
+"""Gera o Relatório Técnico-Científico v1.6.0 em PDF (padrão oficial do projeto).
 
 Fonte de verdade: artefatos de execuções reais em `reports/` e `data/`.
 Saída: HTML editorial -> Chromium headless -> PDF com rodapé numerado.
 
 Uso:
     uv run --no-sync --with pypdf --with reportlab python \
-        scripts/build_relatorio_tecnico_v1_5.py
+        scripts/build_relatorio_tecnico.py
 """
 
 # ruff: noqa: E501, RUF001, S603, S607
@@ -30,10 +30,10 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs/RELEASES/v1.5.1-relatorio-tecnico"
+OUT = ROOT / "docs/RELEASES/v1.6.0-relatorio-tecnico"
 HTML_OUT = ROOT / "reports/relatorios"
 FIG = OUT / "figures"
-VERSION = "v1.5.1"
+VERSION = "v1.6.0"
 TODAY = date(2026, 11, 28).isoformat()
 
 PALETTE = {
@@ -333,8 +333,8 @@ def build_html(data: dict) -> str:
     mase = {t: s[(t, CHAMPION)]["mase_median"] for t in TARGET_LABEL}
     cov = {t: s[(t, CHAMPION)]["coverage_median"] for t in TARGET_LABEL}
     phase = {t: s[(t, CHAMPION)]["peak_abs_median"] for t in TARGET_LABEL}
+    worst = {t: s[(t, CHAMPION)]["mase_worst"] for t in TARGET_LABEL}
 
-    # Tabela semana a semana — Região 10 (Capital), janela da enchente de 2024
     anchor = anchor_entities(data["preds"])[0]
     tr = data["preds"].filter(
         (pl.col("entity") == anchor) & (pl.col("target_week").is_between(15, 24))
@@ -368,22 +368,21 @@ def build_html(data: dict) -> str:
         [f"<code>{html.escape(i['name'])}</code>", f"{i['rows']:,}".replace(",", "."), str(i["cols"]), f"{i['mb']:.1f}"]
         for i in data["inventory"][:12]
     ]
-
     adr_tbl = table(["ADR", "Decisão"], [[f"<b>{c}</b>", html.escape(t)] for c, t in data["adrs"]])
 
     sources = [
-        ["SIH-SUS", "Sistema de Informações Hospitalares (DATASUS)", "Ativa", "Demanda (internações, diárias UTI)"],
+        ["SIH-SUS", "Sistema de Informações Hospitalares (DATASUS)", "Ativa", "Demanda e diárias de UTI"],
         ["CNES", "Cadastro Nacional de Estabelecimentos de Saúde", "Ativa", "Capacidade e leitos"],
         ["IBGE", "Malhas e população municipal", "Ativa", "Mapa município → região de saúde"],
         ["NASA POWER", "Reanálise meteorológica diária", "Ativa", "Chuva, API, vento, umidade"],
         ["ERA5-Land", "Reanálise climática europeia", "Ativa", "Validação cruzada de chuva"],
         ["MapBiomas", "Uso e cobertura do solo", "Ativa", "Estáticas estruturais"],
         ["ANA HidroWeb", "Cotas e vazões fluviométricas", "Parcial (401)", "Sinal físico de enchente"],
-        ["MERGE-CPTEC", "Precipitação combinada", "Planejada V2", "Refinamento de chuva"],
-        ["SIVEP-Gripe", "SRAG viral (influenza/COVID/VSR)", "Bloqueada", "Indicador líder respiratório"],
+        ["SIVEP-Gripe / SRAG", "Vigilância de SRAG (influenza/COVID/VSR)", "Solicitada", "Indicador líder respiratório"],
         ["SINAN", "Agravos de notificação (leptospirose)", "Pendente", "Onda 2 pós-enchente"],
         ["NOAA CPC", "Índices ENSO (ONI)", "Ativa", "Teleconexão climática"],
         ["S2iD/FIDE", "Decretos e danos (MIDR)", "Pendente", "Deslocamento e dano à rede"],
+        ["OxCGRT / mobilidade", "Stringência e mobilidade (2020–22)", "Não integrada", "Regime pandêmico"],
     ]
     src_tbl = table(
         ["Sigla", "Nome oficial", "Status", "Uso no pipeline"],
@@ -392,8 +391,9 @@ def build_html(data: dict) -> str:
     )
 
     stack = [
-        ["Polars", "Dataframes lazy/streaming", "2 níveis (in-memory + Hive)"],
-        ["scikit-learn", "GBDT quantílico (histograma)", "Campeão"],
+        ["Polars", "Dataframes lazy/streaming", "2 níveis (memória + Hive)"],
+        ["scikit-learn", "GBDT quantílico (histograma)", "Campeão (P50)"],
+        ["AgACI", "Conformal adaptativo online, causal h=2", "Campeão (intervalos)"],
         ["PyMC / NumPyro", "Bayes hierárquico (NUTS)", "Challenger"],
         ["SimPy", "Simulação operacional de contingência", "Auditoria"],
         ["statsmodels", "BSTS contrafactual", "Auditoria"],
@@ -421,15 +421,26 @@ def build_html(data: dict) -> str:
 
     limits = [
         ["Erro de fase de 4,5–6,2 semanas", "Fig. 7; features defasadas (y_origin +2, roll4 +3–4)", "Indicador líder viral (SIVEP-Gripe, wastewater)", "Bloqueado externamente"],
-        ["Persistência domina (MASE ≈ 0,94)", "6 experimentos rejeitados (ENSO, neural, Δ)", "Aceitar o nowcast como produto; investir em dados, não em arquitetura", "Decisão registrada"],
-        ["Cobertura conformal 76,8% &lt; 80%", "Tabela de métricas", "Mondrian por porte/regime + recalibração online (AgACI)", "Candidato"],
-        ["CNES subcontado em 2020–2022", "Diagnóstico F33 (25,5% dos estabelecimentos em 2021)", "Auditar vocabulário `categoria_leito`; usar `existente` só onde validado", "Pesquisa aberta"],
-        ["Estabelecimentos faturam UTI sem cama declarada", "Região 06/2021 (8 leitos, 475 diárias)", "Fonte alternativa (CNES detalhado/contratos SUS) ou flag de imputação", "Sem dados"],
+        ["Persistência domina (MASE ≈ 0,94)", "Seis experimentos rejeitados (ENSO, Δ, neural, capacidade)", "Aceitar o nowcast como produto; investir em dados, não em arquitetura", "Decisão registrada"],
+        ["2020–2021 são regime, não ruído", "Choque de 1,83× no estado; treino termina em 2018/2019", "Indicadores ex-ante (SRAG, ocupação COVID, vacinação); incerteza já coberta pelo AgACI", "Pesquisa aberta"],
+        ["CNES subcontado em 2020–2022", "25,5% dos estabelecimentos com UTI em 2021 sem cama declarada", "Auditar vocabulário `categoria_leito`; usar `existente` só onde validado", "Dívida de dado"],
+        ["Estabelecimentos faturam UTI sem cama", "Região 06/2021: 8 leitos e 475 diárias/semana", "Fonte alternativa (CNES detalhado/contratos SUS)", "Sem dados"],
+        ["Sobre-cobertura em regimes calmos", "Clínico 82,8%, respiratório 80,9% (nominal 80%)", "Vigiar custo de bandas largas; não é falha de acurácia", "Monitorar"],
         ["ANA HidroWeb instável (401)", "Runbook de acesso", "Fallback Zenodo IPH-UFRGS", "Ativo"],
-        ["V2 nacional sem orçamento aprovado", "ADR-0008 / plano V2", "Extração incremental por UF com `dry_run` e teto de custo", "Bloqueado"],
-        ["Alias `*_pond`/`*_multihop`", "~50 referências", "Manter compatibilidade; remover na v2.0", "Dívida documentada"],
+        ["V2 nacional sem orçamento", "ADR-0008 / plano V2", "Extração incremental por UF com `dry_run` e teto de custo", "Bloqueado"],
+        ["Alias `*_pond`/`*_multihop`", "~50 referências em 9 scripts", "Manter compatibilidade; remover na v2.0", "Dívida documentada"],
     ]
     lim_tbl = table(["Limitação", "Evidência", "Contorno proposto", "Status"], limits, "small")
+
+    oracle_tbl = table(
+        ["Fold", "MASE atual", "Oráculo global", "Oráculo por região"],
+        [
+            ["2020", "1,095", "1,117 (pior)", "1,012 (−7,6%)"],
+            ["2021", "1,059", "1,057", "1,038 (−2,0%)"],
+            ["2024", "0,984", "0,984", "0,975 (−0,9%)"],
+        ],
+        "small",
+    )
 
     new_methods = [
         ("Hetero-ST-GNN", "Grafo espaço-temporal heterogêneo", "Modelar fluxos intermunicipais e transbordamento entre regiões, hoje tratados por features agregadas."),
@@ -446,18 +457,31 @@ def build_html(data: dict) -> str:
         [
             card(
                 "GBDT quantílico + AgACI (campeão)",
-                "<p><b>Sigla:</b> Gradient Boosting Decision Trees com regressão quantílica e calibração conformal.</p>"
+                "<p><b>Sigla:</b> Gradient Boosting Decision Trees com regressão quantílica e "
+                "<i>Aggregated Adaptive Conformal Inference</i>.</p>"
                 "<p><b>Onde:</b> alvos de ocupação (UTI adulto, clínico, respiratório).</p>"
-                "<p><b>Como:</b> árvores ajustam P10/P50/P90/P95 por <i>pinball loss</i>; o AgACI recalibra a largura "
-                "online (causal, defasagem h=2), com escala de estresse hidrológico.</p>"
-                "<p><b>Por quê:</b> lida com não linearidade e interações sem exigir estacionariedade; monotonicidade "
-                "imposta em chuva e exposição evita respostas fisicamente impossíveis.</p>",
+                "<p><b>Como:</b> as árvores ajustam P10/P50/P90/P95 por <i>pinball loss</i>; o AgACI "
+                "recalibra a largura online, agregando especialistas por pesos exponenciais e "
+                "respeitando a defasagem causal de 2 semanas. O P50 é o mesmo do conformal estático; "
+                "muda apenas a camada de incerteza.</p>"
+                "<p><b>Por quê:</b> resolve o problema de bandas estreitas em regimes novos "
+                "(2020–2021) sem tocar na acurácia pontual.</p>",
+            ),
+            card(
+                "GBDT + conformal estático (challenger)",
+                "<p><b>Onde:</b> referência auditada da camada de intervalos.</p>"
+                "<p><b>Como:</b> corrige a largura com resíduos de calibração de 2023, normalizados "
+                "por uma escala de estresse hidrológico.</p>"
+                "<p><b>Por quê:</b> é simples e reproduzível; serve de <i>baseline</i> para mostrar "
+                "o ganho do AgACI em cobertura sob mudança de regime.</p>",
             ),
             card(
                 "Persistência",
                 "<p><b>Onde:</b> baseline obrigatório em toda a régua.</p>"
-                "<p><b>Como:</b> repete a ocupação da semana de origem (t₀) e estima dispersão pelos resíduos de treino.</p>"
-                "<p><b>Por quê:</b> piso honesto; se o campeão não vence a persistência, não há valor preditivo real.</p>",
+                "<p><b>Como:</b> repete a ocupação da semana de origem (t₀) e estima dispersão pelos "
+                "resíduos de treino.</p>"
+                "<p><b>Por quê:</b> piso honesto; se o campeão não vence a persistência, não há valor "
+                "preditivo real.</p>",
             ),
             card(
                 "Sazonal ingênuo",
@@ -469,25 +493,26 @@ def build_html(data: dict) -> str:
                 "Ridge agrupado (pooled)",
                 "<p><b>Onde:</b> challenger linear.</p>"
                 "<p><b>Como:</b> regressão linear regularizada sobre o delta, com quantis empíricos.</p>"
-                "<p><b>Por quê:</b> referência interpretável e rápida; expõe quanto do ganho vem de não linearidade.</p>",
+                "<p><b>Por quê:</b> referência interpretável; expõe quanto do ganho vem de não linearidade.</p>",
             ),
             card(
                 "Hurdle + Binomial Negativa",
                 "<p><b>Onde:</b> agravos esparsos (leptospirose, trauma).</p>"
-                "<p><b>Como:</b> modelo em duas partes (ocorrência × magnitude) para contagens com excesso de zeros.</p>"
-                "<p><b>Por quê:</b> contagens não têm distribuição contínua; o hurdle evita prever frações de internação.</p>",
+                "<p><b>Como:</b> duas partes (ocorrência × magnitude) para contagens com excesso de zeros.</p>"
+                "<p><b>Por quê:</b> evita prever frações de internação em séries de contagem.</p>",
             ),
             card(
                 "Bayes hierárquico (PyMC)",
                 "<p><b>Onde:</b> challenger de pooling regional.</p>"
                 "<p><b>Como:</b> Negative Binomial com efeitos parciais Região ⊂ Bacia, via NUTS.</p>"
-                "<p><b>Por quê:</b> regiões pequenas emprestam força das vizinhas; a incerteza é explícita.</p>",
+                "<p><b>Por quê:</b> regiões pequenas emprestam força das vizinhas; incerteza explícita.</p>",
             ),
             card(
-                "Neural quantílico (MLP)",
+                "Neural quantílico (MLP) — rejeitado",
                 "<p><b>Onde:</b> spike metodológico, candidato opt-in.</p>"
                 "<p><b>Como:</b> MLP com cabeça P10–P95 treinada por <i>pinball loss</i>.</p>"
-                "<p><b>Por quê:</b> testar se uma nova classe de modelo quebra a persistência. Resultado: não quebrou.</p>",
+                "<p><b>Por quê:</b> testar se uma nova classe quebra a persistência. Resultado: não "
+                "quebrou (+2,5% a +12,1% de MASE).</p>",
             ),
         ]
     )
@@ -497,16 +522,17 @@ def build_html(data: dict) -> str:
         ("MAE", "Erro absoluto médio, na unidade do alvo (leitos-dia/semana)."),
         ("Pinball loss", "Perda assimétrica que treina cada quantil; é a função de perda da regressão quantílica."),
         ("Cobertura empírica", "Fração de observações dentro da banda P10–P90; o alvo nominal é 80%."),
-        ("VIF", "Fator de inflação de variância: mede colinearidade entre covariáveis. Acima de 5 indica redundância."),
-        ("Censura à direita", "Queda artificial no fim da série por atraso de registro (SIH), não por queda real de demanda."),
-        ("Holdout intocado", "Ano lacrado (2025+) que nunca é lido durante o desenvolvimento, para medir generalização honesta."),
+        ("AgACI", "Conformal adaptativo que atualiza a largura da banda online, sem usar informação futura."),
+        ("VIF", "Fator de inflação de variância: mede colinearidade. Acima de 5 indica redundância."),
+        ("Censura à direita", "Queda artificial no fim da série por atraso de registro, não por queda real."),
+        ("Holdout intocado", "Ano lacrado (2025+) nunca lido durante o desenvolvimento."),
         ("Catraca champion-challenger", "Regra que só promove um challenger se ele não piorar as métricas pré-registradas."),
         ("Monotonicidade", "Restrição de que mais chuva/exposição não reduza a demanda prevista."),
-        ("MAUP", "Problema da unidade geográfica modificável: agregar municípios em regiões pode diluir o sinal."),
-        ("SUTVA", "Pressuposto de que o tratamento de uma unidade não afeta as demais; violado por transbordamento entre regiões."),
+        ("MAUP", "Problema da unidade geográfica modificável: agregar municípios pode diluir o sinal."),
+        ("SUTVA", "Pressuposto de que o tratamento de uma unidade não afeta as demais."),
         ("LGPD (n &lt; 5)", "Supressão de células pequenas para impedir reidentificação."),
         ("ENSO", "El Niño–Oscilação Sul: teleconexão climática que modula chuva no Sul do Brasil."),
-        ("Ex-ante vs. ex-post", "Previsão feita apenas com informação disponível na origem vs. análise retrospectiva com dados completos."),
+        ("Ex-ante vs. ex-post", "Previsão com informação disponível na origem vs. análise retrospectiva completa."),
     ]
     encyclo_html = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in encyclo)
 
@@ -514,9 +540,10 @@ def build_html(data: dict) -> str:
         ["MASE — UTI adulto", f"{mase['uti_adulto']:.4f}", "Persistência (1,000)", "≈6% menos erro que repetir a semana atual"],
         ["MASE — clínico", f"{mase['clinico']:.4f}", "Persistência (1,000)", "≈8% menos erro"],
         ["MASE — respiratório", f"{mase['respiratorio']:.4f}", "Persistência (1,000)", "≈13% menos erro"],
-        ["Cobertura P10–P90 — UTI", f"{cov['uti_adulto']*100:.1f}%", "Nominal 80%", "Banda ligeiramente estreita"],
-        ["Cobertura — clínico", f"{cov['clinico']*100:.1f}%", "Nominal 80%", "Calibração próxima do alvo"],
-        ["Cobertura — respiratório", f"{cov['respiratorio']*100:.1f}%", "Nominal 80%", "Calibração próxima do alvo"],
+        ["Cobertura P10–P90 — UTI", f"{cov['uti_adulto']*100:.1f}%", "Nominal 80%", "No alvo (1,4 pp acima)"],
+        ["Cobertura — clínico", f"{cov['clinico']*100:.1f}%", "Nominal 80%", "Levemente acima (bandas conservadoras)"],
+        ["Cobertura — respiratório", f"{cov['respiratorio']*100:.1f}%", "Nominal 80%", "No alvo"],
+        ["Pior fold — UTI", f"{worst['uti_adulto']:.4f}", "Persistência (1,000)", "2020: ainda acima de 1, por choque de regime"],
         ["Erro de fase — UTI", f"{phase['uti_adulto']:.2f} sem.", "Persistência (1,92)", "Pico chega ~3,6 semanas depois do previsto"],
         ["Erro de fase — clínico", f"{phase['clinico']:.2f} sem.", "Persistência (2,00)", "Pico ~2,5 semanas atrasado"],
         ["Erro de fase — respiratório", f"{phase['respiratorio']:.2f} sem.", "Persistência (3,63)", "Pico ~2,6 semanas atrasado"],
@@ -546,7 +573,6 @@ p {{ margin: 0 0 7px 0; text-align: justify; }}
 .meta div {{ background: rgba(255,255,255,.12); border-radius: 4px; padding: 7px 9px; }}
 .meta b {{ display: block; color: #9fd3e8; font-weight: 600; }}
 .banner {{ background: #fff4e5; border-left: 5px solid #d55e00; color: #7a3600; padding: 9px 12px; margin: 14px 0; font-size: 8.8pt; font-weight: 600; }}
-.banner.blue {{ background: #e8f2fb; border-left-color: #0072b2; color: #124a75; }}
 .toc {{ columns: 2; font-size: 9pt; margin: 10px 0 6px; }}
 .toc li {{ margin-bottom: 3px; }}
 .kpis {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin: 12px 0 4px; }}
@@ -596,7 +622,7 @@ li {{ margin-bottom: 3px; }}
     <div><b>Commit</b>{sha}</div>
     <div><b>Testes</b>236 passando · 84% cobertura</div>
     <div><b>Holdout</b>2025 lacrado (não lido)</div>
-    <div><b>Escopo</b>30 regiões de saúde · 2010–2024</div>
+    <div><b>Escopo</b>30 regiões · 2010–2024</div>
   </div>
 </div>
 
@@ -616,10 +642,10 @@ Artefatos exclusivamente de pesquisa e avaliação metodológica. LGPD: zero PII
 <h3>Indicadores executivos</h3>
 <div class="kpis">
   {kpi(f"{mase['uti_adulto']:.4f}", "MASE — UTI adulto", "vs. persistência (1,000)")}
-  {kpi(f"{mase['clinico']:.4f}", "MASE — clínico", "≈8% menos erro que persistir")}
-  {kpi(f"{mase['respiratorio']:.4f}", "MASE — respiratório", "≈13% menos erro")}
-  {kpi(f"{cov['uti_adulto']*100:.1f}%", "Cobertura P10–P90", "nominal 80% · banda estreita", "warn")}
-  {kpi(f"{phase['uti_adulto']:.1f} sem.", "Erro de fase (UTI)", "pico previsto chega atrasado", "warn")}
+  {kpi(f"{mase['respiratorio']:.4f}", "MASE — respiratório", "≈13% menos erro que persistir")}
+  {kpi(f"{cov['uti_adulto']*100:.1f}%", "Cobertura P10–P90", "nominal 80% · AgACI")}
+  {kpi(f"{phase['uti_adulto']:.1f} sem.", "Erro de fase (UTI)", "pico chega atrasado", "warn")}
+  {kpi("1,83×", "Choque pandêmico 2021", "ocupação UTI vs. 2019", "warn")}
   {kpi("2 FAIL · 1 WARN", "Higiene G1/G3/G4", "causas diagnosticadas", "bad")}
 </div>
 
@@ -627,9 +653,9 @@ Artefatos exclusivamente de pesquisa e avaliação metodológica. LGPD: zero PII
 <div class="chapter">
 <h2><span class="num">1.</span> Introdução conceitual: modelos, métodos e siglas</h2>
 <p>O sistema estima, com duas semanas de antecedência, a ocupação de leitos (UTI adulto, clínico e
-respiratório) em 30 regiões de saúde do Rio Grande do Sul, usando chuva a montante, índices
+respiratório) em 30 regiões de saúde do Rio Grande do Sul, a partir de chuva a montante, índices
 hidrológicos, exposição a aterros e teleconexões climáticas. O objetivo é <b>pesquisa metodológica</b>:
-medir honestamente o que é previsível e o que não é, sob enchentes.</p>
+medir honestamente o que é previsível e o que não é sob enchentes e choques epidêmicos.</p>
 
 <h3>1.1 Cartões de modelos</h3>
 {model_cards}
@@ -637,34 +663,37 @@ medir honestamente o que é previsível e o que não é, sob enchentes.</p>
 <h3>1.2 Enciclopédia conceitual</h3>
 <dl>{encyclo_html}</dl>
 
-<div class="box insight"><b>Por que tantos modelos?</b> A régua compara famílias distintas
-(persistência, linear, contagem, árvores, bayes, neural) para que o campeão não seja um artefato de
-uma única escolha. Todos passam pelas mesmas folds, seeds e critérios de aceitação.</div>
+<div class="box insight"><b>Por que duas camadas no campeão?</b> O GBDT entrega o P50 e os quantis
+brutos; o AgACI corrige apenas a <b>largura</b> da banda ao longo do tempo. Separar as duas coisas
+permite comparar acurácia (MASE) e calibração (cobertura) sem confundir uma com a outra.</div>
 </div>
 
 <!-- CAPÍTULO 2 -->
 <div class="chapter">
 <h2><span class="num">2.</span> Significado estatístico e demonstração visual</h2>
-<p>As métricas abaixo vêm da régua de origem móvel (6 folds, 2019–2024) sobre o painel semanal v3.
-Cada valor é comparado a um baseline explícito e traduzido para consequência prática.</p>
+<p>A régua de origem móvel usa 6 folds (2019–2024): em cada fold, o treino termina dois anos antes,
+a calibração é o ano anterior e a avaliação é o ano corrente. O holdout de 2025 nunca é lido.</p>
 
 <figure class="fig">{b64img(data['figs']['mase'], 'MASE por alvo')}
 <figcaption><b>Fig. 1</b> — MASE do campeão contra a linha de empate ingênuo (1,00). Todos os alvos
-ficam abaixo de 1: o modelo bate a persistência, mas com margem modesta.</figcaption></figure>
+ficam abaixo de 1: o modelo vence a persistência, com margem de 6% (UTI) a 13% (respiratório).</figcaption></figure>
 
 <figure class="fig">{b64img(data['figs']['coverage'], 'Cobertura empírica')}
-<figcaption><b>Fig. 2</b> — Cobertura da banda P10–P90 contra o alvo nominal de 80%. UTI adulto fica
-abaixo (76,8%), indicando banda estreita; clínico e respiratório ficam próximos do alvo.</figcaption></figure>
+<figcaption><b>Fig. 2</b> — Cobertura da banda P10–P90 contra o alvo nominal de 80%, agora com o AgACI.
+UTI adulto fica em 81,4%, clínico em 82,8% e respiratório em 80,9%: a banda deixou de ser estreita.
+O leve excesso em clínico é conservadorismo, não erro de calibração.</figcaption></figure>
 
 <figure class="fig">{b64img(data['figs']['folds'], 'MASE por fold')}
-<figcaption><b>Fig. 3</b> — MASE fold a fold. 2020 e 2021 são os anos mais difíceis (pandemia);
-a partir de 2022 o campeão volta a ficar consistentemente abaixo de 1.</figcaption></figure>
+<figcaption><b>Fig. 3</b> — MASE fold a fold. 2020 e 2021 são os anos difíceis: o treino dessas folds
+termina em 2018 e 2019, antes da pandemia. A partir de 2022, quando o treino já contém 2020–2021,
+o desempenho volta a ficar consistentemente abaixo de 1.</figcaption></figure>
 
 {metrics_tbl}
 
-<div class="box alert"><b>Leitura honesta:</b> o ganho de acurácia é real, mas modesto
-(6–13%). O erro de fase é o problema dominante — e ele não é corrigido por nenhuma métrica de
-acurácia, porque o pico continua chegando depois do previsto.</div>
+<div class="box alert"><b>Leitura honesta:</b> o ganho de acurácia é real, mas modesto (6–13%).
+A calibração foi resolvida (cobertura ~80%). O problema que resta é o <b>erro de fase</b>: o pico
+previsto chega de 2,5 a 3,6 semanas depois do observado, e nenhuma métrica de acurácia corrige isso
+porque a informação necessária ainda não existe no painel.</div>
 </div>
 
 <!-- CAPÍTULO 3 -->
@@ -681,18 +710,20 @@ execução. O inventário abaixo é lido diretamente do disco; nenhuma linha foi
 
 <div class="box insight"><b>Rastreabilidade:</b> cada parquet em <code>data/raw</code> tem um
 <code>.manifest.json</code> com consulta, data de execução, linhas retornadas e supressões LGPD.
-Reprocessar é possível sem depender de acesso vivo às APIs.</div>
+É possível reprocessar sem depender de acesso vivo às APIs.</div>
 </div>
 
 <!-- CAPÍTULO 4 -->
 <div class="chapter">
 <h2><span class="num">4.</span> Resultados ex-ante vs. observado e auditorias</h2>
-<p>A unidade operacional é <b>leitos ocupados por dia</b> (diárias semanais ÷ 7). As trajetórias abaixo
-são previsões genuinamente ex-ante: cada semana-alvo usa apenas informação disponível duas semanas antes.</p>
+<p>A unidade operacional é <b>leitos ocupados por dia</b> (diárias semanais ÷ 7). As trajetórias
+abaixo são previsões genuinamente ex-ante: cada semana-alvo usa apenas informação disponível duas
+semanas antes.</p>
 
 <figure class="fig">{b64img(data['figs']['trajectory'], 'Previsto vs observado 2024')}
-<figcaption><b>Fig. 4</b> — Região 10 (Capital) e Região 21 (Sul) em 2024. A banda P10–P90 cobre a
-maior parte da trajetória, mas o pico é antecipado/atrasado conforme a região — o erro de fase visível.</figcaption></figure>
+<figcaption><b>Fig. 4</b> — Regiões-âncora em 2024: previsto P50 com banda P10–P90, observado e
+capacidade SUS. A banda cobre a maior parte da trajetória; o desalinhamento visível é de <b>fase</b>,
+não de nível.</figcaption></figure>
 
 <h3>4.1 Janela da enchente de 2024 — {html.escape(anchor)}</h3>
 {table(["Semana", "Chuva montante (mm)", "P50 (leitos/dia)", "P90", "Observado", "Erro", "Na banda"], week_rows, "small")}
@@ -700,16 +731,21 @@ maior parte da trajetória, mas o pico é antecipado/atrasado conforme a região
 <h3>4.2 Higiene e coerência física</h3>
 <figure class="fig">{b64img(data['figs']['hygiene'], 'Scorecard de higiene')}
 <figcaption><b>Fig. 6</b> — Distância de cada gate ao seu limite. G1 e G3 excedem o limite; G4 fica
-abaixo. O diagnóstico mostrou que G1 é colinearidade estrutural e G4 é sazonalidade — só G3 é dado.</figcaption></figure>
+abaixo. O diagnóstico mostrou que G1 é colinearidade estrutural de estáticas e G4 é sazonalidade —
+apenas G3 reflete um problema de dado.</figcaption></figure>
 
 <figure class="fig">{b64img(data['figs']['capacity'], 'Violações de capacidade')}
 <figcaption><b>Fig. 5</b> — Semanas-região com ocupação acima de 130% da capacidade. O pico de 2021
-(728) cai para 296 quando se contam todos os leitos existentes — evidência de subcontagem CNES, não de
-superlotação.</figcaption></figure>
+(728) cai para 296 quando se contam todos os leitos existentes: subcontagem CNES, não superlotação.</figcaption></figure>
 
 <figure class="fig">{b64img(data['figs']['phase'], 'Erro de fase')}
-<figcaption><b>Fig. 7</b> — Erro absoluto de fase do pico. O campeão é pior que a persistência aqui:
-antecipar o pico exige informação que ainda não existe no painel.</figcaption></figure>
+<figcaption><b>Fig. 7</b> — Erro absoluto de fase do pico. Aqui o campeão é <i>pior</i> que a
+persistência: antecipar o pico exige informação que o painel atual não contém.</figcaption></figure>
+
+<div class="box insight"><b>Diagnóstico da pandemia:</b> 2020–2021 não são ruído. A ocupação de UTI
+no estado foi 1,32× (2020) e 1,83× (2021) o nível de 2019; a mediana regional do choque foi 2,03×.
+A correlação entre o erro regional e o déficit de capacidade CNES é ≈0 (Spearman −0,035) — o problema
+é <b>regime novo</b>, não viés de capacidade.</div>
 
 <div class="box alert"><b>O que a régua já descartou:</b> ENSO (RONI/BOM/SOI), temperatura, modelagem
 do delta, nova classe neural e duas correções de capacidade. Nenhuma melhorou o erro de fase. O padrão
@@ -723,7 +759,7 @@ do delta, nova classe neural e duas correções de capacidade. Nenhuma melhorou 
   <div>Ingestão<br><small>SIH, CNES, IBGE</small></div>
   <div>Física/ENSO<br><small>chuva, API, ONI</small></div>
   <div>Hidrologia<br><small>montante multi-hop</small></div>
-  <div>Demanda<br><small>GBDT + conformal</small></div>
+  <div>Demanda<br><small>GBDT + AgACI</small></div>
   <div>Prontidão<br><small>contingência, LOS</small></div>
   <div>Auditoria<br><small>régua, gates, dossiê</small></div>
 </div>
@@ -741,15 +777,15 @@ do delta, nova classe neural e duas correções de capacidade. Nenhuma melhorou 
 <!-- CAPÍTULO 6 -->
 <div class="chapter">
 <h2><span class="num">6.</span> Limitações, contornos e novos métodos</h2>
-<p>Esta seção é o núcleo do relatório: o que sabemos que não funciona, por quê, e o que fazer a respeito
-sem prometer o que os dados não sustentam.</p>
+<p>Esta seção é o núcleo do relatório: o que sabemos que não funciona, por quê, e o que fazer a
+respeito sem prometer o que os dados não sustentam.</p>
 
 <h3>6.1 Limitações e contornos</h3>
 {lim_tbl}
 
-<div class="box insight"><b>Contorno de maior alavancagem:</b> SIVEP-Gripe (SRAG viral) e, na ausência
-dele, nowcasting por wastewater. É o único caminho identificado que ataca o erro de fase — todos os
-outros experimentos falharam nesse eixo.</div>
+<div class="box insight"><b>Contorno de maior alavancagem:</b> SIVEP-Gripe (SRAG viral) e, na
+ausência dele, nowcasting por wastewater. É o único caminho identificado que ataca o erro de fase;
+todos os outros experimentos falharam nesse eixo.</div>
 
 <h3>6.2 Experimentos rejeitados (trilha de auditoria)</h3>
 {rej_tbl}
@@ -760,7 +796,7 @@ outros experimentos falharam nesse eixo.</div>
 <h3>6.4 Teto de ganho das bases pandêmicas (oráculo)</h3>
 <p>Simulação de limite superior: se houvesse um indicador perfeito de nível regional (vazamento
 proposital), quanto o MASE melhoraria? É o teto que justifica ou não investir em ETL.</p>
-{table(["Fold", "MASE atual", "Oráculo global", "Oráculo por região"], [["2020", "1,095", "1,117 (pior)", "1,012 (−7,6%)"], ["2021", "1,059", "1,057", "1,038 (−2,0%)"], ["2024", "0,984", "0,984", "0,975 (−0,9%)"]])}
+{oracle_tbl}
 <p>Mesmo com o oráculo regional, a mediana do campeão iria de 0,943 para ~0,939 (−0,4%): as folds
 pandêmicas são 2 de 6 e o erro residual domina. Conclusão: as bases do período valem por
 <b>robustez e interpretabilidade</b>, não por acurácia — piloto SRAG com critério de parada de 5%.</p>
@@ -769,14 +805,15 @@ pandêmicas são 2 de 6 e o erro residual domina. Conclusão: as bases do perío
 {new_cards}
 
 <div class="box ok"><b>Conclusão geral:</b> o sistema é um <b>nowcast honesto de duas semanas</b>, com
-acurácia modesta mas consistente sobre a persistência, intervalos quase nominais e respostas fisicamente
-coerentes. A fronteira atual não é de modelagem: é de <b>dado de vigilância viral</b>. Enquanto ele não
-chega, o produto defensável é a previsão de curto prazo com incerteza explícita — nunca uma recomendação
-clínica ou operacional ao vivo.</div>
+acurácia modesta mas consistente sobre a persistência (6–13%), intervalos calibrados (~80%) e respostas
+fisicamente coerentes. A fronteira atual não é de modelagem: é de <b>dado de vigilância viral</b>.
+Enquanto ele não chega, o produto defensável é a previsão de curto prazo com incerteza explícita —
+nunca uma recomendação clínica ou operacional ao vivo.</div>
 
 <p style="margin-top:14px;font-size:8pt;color:#5a6b7a">Reprodutibilidade: <code>uv run --no-sync python
-scripts/build_relatorio_tecnico_v1_5.py</code> · dados em <code>reports/runs/f33_stress</code>,
-<code>reports/hygiene/rs_v3_2024.json</code> e <code>reports/runs/rs_v1_3_benchmark_2024/predictions.parquet</code>.</p>
+scripts/build_relatorio_tecnico.py</code> · dados em <code>reports/runs/v15_champion</code>,
+<code>reports/hygiene/rs_v3_2024.json</code> e
+<code>reports/runs/rs_v1_3_benchmark_2024/predictions.parquet</code>.</p>
 </div>
 
 </body></html>"""
@@ -826,7 +863,6 @@ def stamp_footer(pdf_path: Path) -> None:
         buf.seek(0)
         overlay = PdfReader(buf).pages[0]
         page.merge_page(overlay)
-        writer.add_page(page)
     with pdf_path.open("wb") as fh:
         writer.write(fh)
 
@@ -867,7 +903,7 @@ def main() -> int:
     }
 
     HTML_OUT.mkdir(parents=True, exist_ok=True)
-    html_path = HTML_OUT / "relatorio_tecnico_v1_5.html"
+    html_path = HTML_OUT / "relatorio_tecnico.html"
     pdf_path = OUT / f"Relatorio_Tecnico_Previsao_de_Leitos_{VERSION.replace('.', '_')}.pdf"
     html_path.write_text(build_html(data), encoding="utf-8")
     render_pdf(html_path, pdf_path)
