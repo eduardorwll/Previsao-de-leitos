@@ -1,5 +1,8 @@
 # Ideias de Mudança e Melhoria — Previsão de Leitos
 
+> Inventário exaustivo de todas as possibilidades: [`POSSIBILIDADES-MELHORIA.md`](POSSIBILIDADES-MELHORIA.md).
+> Este documento é o resumo priorizado.
+
 **Data:** 2026-11-28 · **Escopo:** V1 (RS) com trilha para V2 · **Fronteira:** pesquisa aberta
 *Not for patient care or live clinical use.*
 
