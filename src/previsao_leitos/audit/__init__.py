@@ -36,6 +36,11 @@ from previsao_leitos.audit.enso_what_if import (
     run_dual_counterfactual_rebuttal_2024,
     run_enso_what_if_oracle,
 )
+from previsao_leitos.audit.hygiene_runner import (
+    HOLDOUT_YEAR,
+    champion_feature_columns,
+    run_panel_hygiene,
+)
 from previsao_leitos.audit.hypothesis_ledger import (
     ChampionChallengerRatchet,
     HypothesisEntry,
@@ -75,6 +80,7 @@ from previsao_leitos.audit.report_builder import (
 
 __all__ = [
     "DEFAULT_ENSO_SCENARIOS",
+    "HOLDOUT_YEAR",
     "BootstrapCI",
     "ChampionChallengerRatchet",
     "CounterfactualAccuracyReport",
@@ -99,6 +105,7 @@ __all__ = [
     "block_bootstrap_ci",
     "brier_skill_score",
     "build_verification_report",
+    "champion_feature_columns",
     "check_g1_collinearity_vif",
     "check_g2_join_loss",
     "check_g3_census_capacity_conservation",
@@ -128,4 +135,5 @@ __all__ = [
     "recursive_dynamic_do_intervention",
     "run_dual_counterfactual_rebuttal_2024",
     "run_enso_what_if_oracle",
+    "run_panel_hygiene",
 ]

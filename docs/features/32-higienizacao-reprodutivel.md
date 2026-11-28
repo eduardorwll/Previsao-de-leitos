@@ -1,0 +1,57 @@
+# F33 — Higienização reprodutível do painel RS
+
+**Status:** em andamento · **Início:** 2026-11-28 · **Escopo:** V1 (RS)
+
+## Por que esta feature existe
+
+O scorecard de higiene (gates G1–G8) existia como código, mas era executado por
+*wrappers* ad-hoc com listas de features escolhidas à mão. Isso produziu um
+**falso positivo**: incluir `chuva_montante_pond` **e** `chuva_montante_multihop`
+— que são a mesma coluna física (`geo/v3_panel.py`) — levava o VIF ao teto
+sentinela `1e6`, embora o campeão `gbdt_conformal` consuma apenas
+`chuva_montante_multihop`.
+
+Número de higiene sem produtor versionado não serve para dossiê. Esta feature
+fixa a fonte da verdade.
+
+## Etapa 1 — Runner reprodutível (concluída)
+
+`previsao_leitos.audit.hygiene_runner.run_panel_hygiene()` deriva as features
+do **próprio modelo** (`DYNAMIC_FEATURE_COLS` + `STATIC_FEATURE_COLS`), não de
+uma lista manual, e protege o holdout por contrato (`max_year < 2025`).
+
+```bash
+uv run --no-sync python scripts/run_hygiene_rs.py --max-year 2024
+```
+
+Saída: `reports/hygiene/rs_v3_2024.json` (diretório ignorado pelo Git).
+
+### Resultado em 2026-11-28 (painel v3, 23.460 linhas, 30 regiões, 2010–2024)
+
+| Gate | Status | Observado | Leitura |
+| :--- | :--- | :--- | :--- |
+| G1 VIF | FAIL | **12,99** | `indice_aterro_varzea` (12,99) e `frac_urbano` (9,59): colinearidade **estrutural** de estáticas MapBiomas com N efetivo = 30 regiões. Chuva fica em 2,07. |
+| G3 capacidade | FAIL | **848%** | Subcontagem CNES 2020–2022 (ver Etapa 3). Não é *overcrowding*. |
+| G4 censura | WARN | **11,5%** | Queda da semana 52 = sazonalidade (2022: 4,1%; 2023: 4,3%), não atraso de registro. |
+
+Gates não computáveis standalone (declarados no JSON): G2 (join bruto), G5
+(par MAUP), G6 (`grid_key` municipal), G7 (tabela de doadores).
+
+### Interpretação
+
+- **G1 não bloqueia o campeão.** VIF é diagnóstico de regressão linear;
+  para GBDT, colinearidade entre estáticas não infla variância — apenas
+  embaralha importância. Perseguir isso (repensar MapBiomas) tem custo alto e
+  ganho incerto.
+- **G3 é o único achado com impacto de modelo** e será tratado na Etapa 3
+  (semântica do gate) e na etapa CNES (dívida de dado, fora deste escopo).
+- **G4 é ruído sazonal.** Não reimplementar.
+
+## Etapas seguintes
+
+- **Etapa 2 — deriva de configuração:** `ConformalFloodCalibrator` declara
+  `api_montante_pond_lag0` em `stress_cols`, coluna que não existe nos frames
+  do campeão; a escala de estresse roda com 2 de 3 estressores, em silêncio.
+- **Etapa 3 — semântica do G3:** qualquer linha histórica com capacidade zero
+  força `FAIL` para sempre; separar taxa de capacidade-zero do excesso de
+  ocupação.

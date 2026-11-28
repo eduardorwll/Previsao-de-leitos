@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **Higienização reprodutível (F33):** `audit.hygiene_runner.run_panel_hygiene` + `scripts/run_hygiene_rs.py`. O G1 passa a usar as features declaradas pelo modelo (`DYNAMIC_FEATURE_COLS` + `STATIC_FEATURE_COLS`) em vez de lista manual — elimina o falso positivo de VIF `1e6` causado pelas colunas alias `*_pond`/`*_multihop`. Holdout protegido por contrato (`max_year < 2025`).
 - CLI `benchmark`/`run`/`report` com splits causais por alvo, catraca, elegibilidade e PDF.
 - Painel de modelagem persistido (`rs_modeling_panel_v3.parquet`, anos `<= 2024`).
 - 13 candidatos no registry, incluindo conformais online (`gbdt_agaci`, `gbdt_spci`).
