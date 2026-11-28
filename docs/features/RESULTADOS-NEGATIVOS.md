@@ -29,6 +29,9 @@ monotônicas.
 | **F37 — Stacking condicional** | `--models stacked_delta` | ΔR² 0,238 (< 0,25) e MAE pior em 3/6 folds | ❌ | Melhora mediana e folds pandêmicas, mas não uniformemente; empilhar só P50 com intervalos AgACI é o próximo passo ([37](37-stacking-condicional.md)) |
 | **F37b — Stacking com AgACI + gate de volatilidade** | `--models stacked_delta_agaci` | ΔR² 0,241 (< 0,25) e MAE pior em 2/6 folds | ❌ | MASE 0,9109 (−1,45%) e cobertura mantida, mas critério estrito falha por margem mínima ([38](38-analise-vif-g3-forense-b1b2.md)) |
 | **F38b — Remover features colineares (G1)** | 3 estáticas derivadas | VIF 12,99→2,05, mas MASE +0,6% (clínico) e ΔR² −24% (UTI) | ❌ | Colinearidade ≠ redundância; o FAIL do G1 é estrutural e não deve ser corrigido removendo features ([38](38-analise-vif-g3-forense-b1b2.md)) |
+| **F39 — B3 timing do pico** | Fase | MAE de tempo −15–20% vs base, mas recall@3 baixo (0,09–0,37) | ⚠️ | Flag de surto com alta precisão (0,7–1,0) possível; não reduz a fase do nível sem integração ([39](39-b3-b5-b4-nowcast.md)) |
+| **F39 — B5 tendência curta** | ΔR² | Sem ganho confiável após corrigir vazamento | ❌ | Médias móveis na semana-alvo vazam o alvo; campeão já tem nível+momento |
+| **F39 — B4 multi-horizonte** | ΔR²/fase | UTI ΔR² ≈ 0,03 em todo h; clínico ≤ 0,12 (reversão à média) | ❌ | Não cria habilidade que não existe no dado |
 
 > **F23 (momentum de internações)** foi **parcialmente aceito** (ganho em respiratório, `−5,7%`
 > no F04.1) e **permanece** como flag opt-in `--admissions-momentum`.

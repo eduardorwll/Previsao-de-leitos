@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **F39 — B3/B5/B4 contra o nowcast:** B3 (timing do pico) reduz o erro de tempo em 15–20% mas recall baixo — flag conservador possível; B5 (tendência curta) e B4 (multi-horizonte) rejeitados: a mudança de ocupação é imprevisível em 1–6 semanas com as features atuais. Confirma que o defeito é informativo, não de modelagem.
 - **Inventário completo de possibilidades de melhoria:** `docs/POSSIBILIDADES-MELHORIA.md` — 50+ itens em 7 camadas, com evidência, ganho esperado, custo, risco e status; complementa o resumo priorizado em `IDEIAS-MELHORIA.md`.
 - **F38b — remover features colineares (rejeitado):** remover `indice_aterro_varzea`, `exposicao_aterro_ativa` e `severidade_hidro_f03_oof` derruba o VIF de 12,99 para 2,05, mas piora o MASE (+0,6% clínico) e o ΔR² (−24% UTI). Colinearidade não implica redundância: o G1 é estrutural e não deve ser "corrigido" removendo features.
 - **Análise G1/G3 + prova forense + B1+B2 (F38):** G1 cai de VIF 12,99 para 2,05 (PASS) ao remover 3 estáticas derivadas; G3 não é VIF — é dado (estabelecimentos sem cama). Prova forense: corr(pred, y_origin)=0,9993 > corr(pred, observado)=0,9955 (UTI copia t−2). B1+B2 (`stacked_delta_agaci`) melhora MASE para 0,9109 e mantém cobertura, mas ΔR² 0,241 < 0,25 → rejeitado por margem mínima.
