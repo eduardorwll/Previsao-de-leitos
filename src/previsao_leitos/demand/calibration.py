@@ -25,7 +25,7 @@ class ConformalFloodCalibrator:
         base_model: DemandForecaster,
         stress_cols: Sequence[str] = (
             "api_max_sem_lag0",
-            "api_montante_pond_lag0",
+            "chuva_montante_multihop_lag0",
             "remanso_lagunar_idx_lag0",
         ),
         stress_gamma: float = 0.65,

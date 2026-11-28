@@ -47,11 +47,39 @@ Gates não computáveis standalone (declarados no JSON): G2 (join bruto), G5
   (semântica do gate) e na etapa CNES (dívida de dado, fora deste escopo).
 - **G4 é ruído sazonal.** Não reimplementar.
 
-## Etapas seguintes
+## Etapa 2 — deriva de configuração do conformal (concluída)
 
-- **Etapa 2 — deriva de configuração:** `ConformalFloodCalibrator` declara
-  `api_montante_pond_lag0` em `stress_cols`, coluna que não existe nos frames
-  do campeão; a escala de estresse roda com 2 de 3 estressores, em silêncio.
-- **Etapa 3 — semântica do G3:** qualquer linha histórica com capacidade zero
-  força `FAIL` para sempre; separar taxa de capacidade-zero do excesso de
-  ocupação.
+`ConformalFloodCalibrator` declarava `api_montante_pond_lag0` em `stress_cols`,
+mas essa coluna **não existe** nos frames do campeão (`DYNAMIC_FEATURE_COLS` não
+contém `api_montante_*`). O `fit` só guarda colunas presentes, então a escala de
+estresse rodava com **2 de 3** estressores declarados, sem erro nem aviso.
+
+**Correção:** o default passou a usar `chuva_montante_multihop_lag0`, que existe
+e representa o mesmo estressor de montante. Um teste de contrato
+(`tests/unit/test_demand_conformal_stress_contract.py`) trava a deriva: toda
+`stress_col` default precisa ser um lag de `DYNAMIC_FEATURE_COLS`.
+
+### Régua A/B (obrigatória, pois muda comportamento)
+
+| Alvo | MASE antes | MASE depois | Coverage antes | Coverage depois |
+| :--- | ---: | ---: | ---: | ---: |
+| UTI adulto | 0,9434 | 0,9434 | 0,7679 | **0,7683** |
+| Clínico | 0,9243 | 0,9243 | 0,8087 | **0,8093** |
+| Respiratório | 0,8662 | 0,8662 | 0,7965 | **0,7971** |
+
+MASE é invariante por construção: `_compute_scale` multiplica apenas a
+**largura** (P10/P90/P95); o P50 é o bruto do modelo base. A correção move a
+cobertura marginalmente para cima, na direção do nominal 0,80 — sem regressão.
+
+### Alias `*_pond`/`*_multihop`: mantido, com dívida documentada
+
+O raio de impacto medido é **~50 referências** em 9 scripts e ~15 testes
+(dialeto v2/CLI usa `*_pond`; dialeto v3/demand usa `*_multihop`). Remover o
+alias seria uma migração ampla, sem ganho de modelo, e o campeão já consome
+apenas `chuva_montante_multihop`. Decisão: **manter o alias** como
+compatibilidade e eliminar a causa do falso positivo no runner (Etapa 1).
+
+## Etapa 3 — semântica do G3 (em andamento)
+
+Qualquer linha histórica com capacidade zero força `FAIL` para sempre; a taxa
+de capacidade-zero será separada do excesso de ocupação.
