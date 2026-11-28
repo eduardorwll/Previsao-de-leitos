@@ -24,7 +24,11 @@ import polars as pl
 
 from previsao_leitos.audit.metrics import pinball_loss
 from previsao_leitos.audit.model_benchmark import run_benchmark
-from previsao_leitos.demand.modeling import ModelingSplits, make_modeling_splits
+from previsao_leitos.demand.modeling import (
+    CapacityBasis,
+    ModelingSplits,
+    make_modeling_splits,
+)
 from previsao_leitos.domain import DataContractError
 from previsao_leitos.geo import SplitPolicy
 
@@ -277,6 +281,7 @@ def run_rolling_backtest(
     seed: int = 42,
     allow_holdout: bool = False,
     admissions_momentum: bool = False,
+    capacity_basis: CapacityBasis = "sus",
     run_id: str = "backtest",
 ) -> BacktestResult:
     """Roda o benchmark em cada fold e consolida a régua."""
@@ -299,6 +304,7 @@ def run_rolling_backtest(
             policy=policy,
             allow_holdout=allow_holdout,
             admissions_momentum=admissions_momentum,
+            capacity_basis=capacity_basis,
         )
         result = run_benchmark(
             splits,

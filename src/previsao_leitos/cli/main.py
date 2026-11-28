@@ -730,6 +730,7 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
             n_boot=args.n_boot,
             seed=args.seed,
             admissions_momentum=args.admissions_momentum,
+            capacity_basis=args.capacity_basis,
             run_id=run_id,
         )
         fold_frames.append(result.fold_metrics.with_columns(pl.lit(spec.key).alias("target")))
@@ -929,6 +930,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help="Inclui internações por causa (com defasagens) como features.",
+    )
+    p_bt.add_argument(
+        "--capacity-basis",
+        choices=("sus", "existing"),
+        default="sus",
+        help=(
+            "Base de capacidade: 'sus' (default) ou 'existing' (todos os leitos). "
+            "'existing' só existe para alvos UTI."
+        ),
     )
     p_bt.add_argument("--no-report", action="store_true", default=False)
     p_bt.add_argument("--no-mirror-downloads", action="store_true", default=False)

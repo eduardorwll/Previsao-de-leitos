@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import polars as pl
 
@@ -74,11 +75,17 @@ class TargetSpec:
     capacity_column: str
     capacity_scale: float
     large_region_threshold: float
+    capacity_column_alt: str | None = None
+
+
+#: Base de capacidade: SUS declarado (`sus`) ou todos os leitos existentes (`existing`).
+CapacityBasis = Literal["sus", "existing"]
 
 
 TARGET_SPECS: dict[str, TargetSpec] = {
     "uti_adulto": TargetSpec(
         key="uti_adulto",
+        capacity_column_alt="cnes_uti_exist_leitos",
         column="uti_adulto_diarias",
         label="UTI adulto",
         unit="leitos-dia/semana",
@@ -88,6 +95,7 @@ TARGET_SPECS: dict[str, TargetSpec] = {
     ),
     "uti_total": TargetSpec(
         key="uti_total",
+        capacity_column_alt="cnes_uti_exist_leitos",
         column="diarias_uti_total_ativas",
         label="UTI total",
         unit="leitos-dia/semana",
@@ -126,6 +134,7 @@ NEED_TARGET_SPECS: dict[str, TargetSpec] = {
         capacity_column=spec.capacity_column,
         capacity_scale=spec.capacity_scale,
         large_region_threshold=spec.large_region_threshold,
+        capacity_column_alt=spec.capacity_column_alt,
     )
     for key, spec in TARGET_SPECS.items()
 }
@@ -163,11 +172,27 @@ def resolve_targets(selection: str | Sequence[str]) -> tuple[TargetSpec, ...]:
     return tuple(ALL_TARGET_SPECS[k] for k in keys)
 
 
-def attach_capacity(panel: pl.DataFrame, spec: TargetSpec) -> pl.DataFrame:
-    """Deriva `capacidade_sem` na unidade do alvo, com fallback causal (`<= 2022`)."""
-    if spec.capacity_column not in panel.columns:
+def attach_capacity(
+    panel: pl.DataFrame,
+    spec: TargetSpec,
+    *,
+    capacity_basis: CapacityBasis = "sus",
+) -> pl.DataFrame:
+    """Deriva `capacidade_sem` na unidade do alvo, com fallback causal (`<= 2022`).
+
+    `capacity_basis="existing"` usa todos os leitos existentes (SUS ou não) e só
+    está disponível para alvos que declaram `capacity_column_alt`. O default
+    reproduz o comportamento histórico (`sus`).
+    """
+    column = spec.capacity_column if capacity_basis == "sus" else spec.capacity_column_alt
+    if column is None:
         raise DataContractError(
-            f"Coluna de capacidade '{spec.capacity_column}' ausente para o alvo '{spec.key}'."
+            f"Alvo '{spec.key}' não declara capacidade '{capacity_basis}'. "
+            "Use capacity_basis='sus' ou restrinja os alvos."
+        )
+    if column not in panel.columns:
+        raise DataContractError(
+            f"Coluna de capacidade '{column}' ausente para o alvo '{spec.key}'."
         )
     fallback = (
         panel.filter(pl.col("ano_epi") <= 2022)
@@ -184,9 +209,9 @@ def attach_capacity(panel: pl.DataFrame, spec: TargetSpec) -> pl.DataFrame:
     )
     return panel.join(fallback, on="nome_regiao_saude", how="left").with_columns(
         pl.when(
-            pl.col(spec.capacity_column).is_not_null() & (pl.col(spec.capacity_column) > 0.0)
+            pl.col(column).is_not_null() & (pl.col(column) > 0.0)
         )
-        .then(pl.col(spec.capacity_column) * spec.capacity_scale)
+        .then(pl.col(column) * spec.capacity_scale)
         .otherwise(pl.col("_fallback_cap"))
         .alias("capacidade_sem")
     )
@@ -213,6 +238,7 @@ def make_modeling_splits(
     policy: SplitPolicy | None = None,
     allow_holdout: bool = False,
     admissions_momentum: bool = False,
+    capacity_basis: CapacityBasis = "sus",
 ) -> ModelingSplits:
     """Constrói `train`/`cal`/`eval` causais para um alvo, sem tocar no holdout."""
     spec = ALL_TARGET_SPECS[target] if isinstance(target, str) else target
@@ -224,7 +250,7 @@ def make_modeling_splits(
         )
     validate_modeling_panel(panel, spec)
 
-    enriched = attach_capacity(panel, spec)
+    enriched = attach_capacity(panel, spec, capacity_basis=capacity_basis)
     dynamic_cols: tuple[str, ...] = DYNAMIC_FEATURE_COLS
     if admissions_momentum:
         missing_adm = [c for c in ADMISSIONS_MOMENTUM_COLS if c not in enriched.columns]
