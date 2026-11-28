@@ -72,9 +72,29 @@ e nas folds pandêmicas o modelo é **pior** que a persistência (−9,5% em 202
    “quanto pode variar”, não “o que vai acontecer”.
 5. **Onde investir:** apenas indicadores líderes (SRAG/wastewater) podem mudar o ΔR² da UTI.
 
-## 6. Próximo passo sugerido
+## 6. Instrumentação (implementada)
 
-- Instrumentar o backtest com `delta_r2` e `sign_hit` (mudança pequena, alto valor de auditoria).
+A régua agora calcula, por fold e por candidato:
+
+- **`delta_r2`** = `1 − SSE(d_real − d_pred) / SSE(d_real)`, com `d = valor − y_origin`.
+  O denominador é o baseline de “não mudar” (persistência): 0 = nenhuma habilidade sobre a mudança.
+- **`sign_hit`** = fração de semanas em que o sinal da mudança prevista coincide com o observado
+  (exclui mudanças nulas).
+
+O sumário expõe `delta_r2_median` e `sign_hit_median` (mediana entre folds). Medido em 2026-11-28:
+
+| Alvo | MASE mediano | `delta_r2_median` | `sign_hit_median` |
+| :--- | ---: | ---: | ---: |
+| UTI adulto | 0,943 | **0,078** | 0,627 |
+| Clínico | 0,924 | **0,225** | 0,648 |
+| Respiratório | 0,866 | **0,189** | 0,697 |
+
+> **Nota de agregação:** os valores *pooled* (todos os folds juntos) são 3,7% / 13,4% / 22,5%;
+> a mediana entre folds é mais generosa porque folds pequenos pesam igual. Os dois devem ser
+> lidos juntos — a mediana responde “em uma fold típica”, o pooled responde “no volume total”.
+
+## 7. Próximo passo sugerido
+
 - Reavaliar o texto do relatório: separar explicitamente “nível (nowcast)” de “mudança (previsão)”.
 - Manter a catraca sobre MASE, mas **adicionar ΔR² como gate secundário** para qualquer novo modelo
   que se proponha a “antecipar” a demanda.

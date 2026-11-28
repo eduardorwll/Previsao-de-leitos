@@ -358,3 +358,41 @@ def test_benchmark_exposes_percentage_error_columns() -> None:
         assert ok[column].is_finite().all()
 
 
+
+
+def test_delta_skill_rewards_real_change_prediction() -> None:
+    from previsao_leitos.audit.backtest import _delta_skill
+
+    ranked = pl.DataFrame(
+        {"y_origin": [10.0, 20.0, 30.0, 40.0], "target_y": [11.0, 22.0, 33.0, 44.0]}
+    )
+    perfect = pl.DataFrame({"pred_p50": [11.0, 22.0, 33.0, 44.0]})
+    r2, hit = _delta_skill(ranked, perfect)
+    assert r2 == pytest.approx(1.0)
+    assert hit == pytest.approx(1.0)
+
+    # Prever "não mudar" é exatamente a persistência: R² = 0.
+    flat = pl.DataFrame({"pred_p50": [10.0, 20.0, 30.0, 40.0]})
+    r2_flat, _ = _delta_skill(ranked, flat)
+    assert r2_flat == pytest.approx(0.0)
+
+    # Previsão invertida é pior que não prever.
+    inverse = pl.DataFrame({"pred_p50": [9.0, 18.0, 27.0, 36.0]})
+    r2_bad, _ = _delta_skill(ranked, inverse)
+    assert r2_bad < 0.0
+
+    missing = pl.DataFrame({"target_y": [1.0]})
+    r2_nan, hit_nan = _delta_skill(missing, perfect)
+    assert np.isnan(r2_nan) and np.isnan(hit_nan)
+
+
+def test_backtest_summary_exposes_delta_skill_columns() -> None:
+    from previsao_leitos.audit.backtest import run_rolling_backtest
+
+    panel = _synthetic_panel(n_regions=4, years=(2022, 2023, 2024))
+    result = run_rolling_backtest(
+        panel, target="uti_adulto", eval_years=(2024,), candidates=["persistencia"], n_boot=5
+    )
+    assert {"delta_r2_median", "sign_hit_median"}.issubset(set(result.summary.columns))
+    assert "delta_r2" in result.fold_metrics.columns
+    assert "sign_hit" in result.fold_metrics.columns
