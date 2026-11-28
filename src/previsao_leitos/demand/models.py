@@ -169,6 +169,99 @@ class ExogenousDeltaForecaster(QuantileGBDTForecaster):
         return self
 
 
+class StackedDeltaForecaster:
+    """Empilhamento condicional campeao x delta-first (F37).
+
+    Treina dois modelos no mesmo split: o GBDT ancorado (campeão) e o delta-first
+    exógeno. O peso `w` é escolhido **no ano de calibração** (nunca na avaliação),
+    minimizando o MAE do P50 combinado. `w = 0` significa campeão puro; `w = 1`,
+    delta-first puro.
+    """
+
+    def __init__(
+        self,
+        *,
+        weights: Sequence[float] = (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6),
+        max_iter: int = 120,
+        max_depth: int = 5,
+        random_state: int = 42,
+    ) -> None:
+        self._weights = tuple(float(w) for w in weights)
+        self._anchored = QuantileGBDTForecaster(
+            monotone_positive_prefixes=(
+                "chuva_sem_mm",
+                "chuva_montante_multihop",
+                "api_max_sem",
+                "remanso_lagunar_idx",
+                "exposicao_aterro_ativa",
+                "prob_enchente_f03_oof",
+                "severidade_hidro_f03_oof",
+                "el_nino_intensity",
+            ),
+            monotone_negative_prefixes=("frac_floresta",),
+            max_iter=max_iter,
+            max_depth=max_depth,
+            random_state=random_state,
+        )
+        self._delta = ExogenousDeltaForecaster(
+            monotone_positive_prefixes=(
+                "chuva_sem_mm",
+                "chuva_montante_multihop",
+                "api_max_sem",
+                "remanso_lagunar_idx",
+                "exposicao_aterro_ativa",
+                "prob_enchente_f03_oof",
+                "severidade_hidro_f03_oof",
+                "el_nino_intensity",
+            ),
+            monotone_negative_prefixes=("frac_floresta",),
+            max_iter=max_iter,
+            max_depth=max_depth,
+            random_state=random_state,
+        )
+        self._w: float = 0.0
+        self._calibration_mae: float = float("nan")
+
+    @property
+    def model_name(self) -> str:
+        return "stacked_delta"
+
+    @property
+    def weight(self) -> float:
+        return self._w
+
+    def fit(self, train_df: pl.DataFrame, feature_cols: Sequence[str]) -> StackedDeltaForecaster:
+        self._anchored.fit(train_df, feature_cols)
+        self._delta.fit(train_df, feature_cols)
+        return self
+
+    def fit_calibration(
+        self, *, train_df: pl.DataFrame, cal_df: pl.DataFrame
+    ) -> StackedDeltaForecaster:
+        del train_df
+        qc = self._anchored.predict_quantiles(cal_df)["pred_p50"].to_numpy().astype(np.float64)
+        qd = self._delta.predict_quantiles(cal_df)["pred_p50"].to_numpy().astype(np.float64)
+        y = cal_df["target_y"].to_numpy().astype(np.float64)
+        best_mae, best_w = float("inf"), 0.0
+        for w in self._weights:
+            mae = float(np.mean(np.abs(y - ((1.0 - w) * qc + w * qd))))
+            if mae < best_mae:
+                best_mae, best_w = mae, w
+        self._w = best_w
+        self._calibration_mae = best_mae
+        return self
+
+    def predict_quantiles(self, df: pl.DataFrame) -> pl.DataFrame:
+        a = self._anchored.predict_quantiles(df)
+        d = self._delta.predict_quantiles(df)
+        blended = [
+            (1.0 - self._w) * a[c].to_numpy().astype(np.float64)
+            + self._w * d[c].to_numpy().astype(np.float64)
+            for c in ("pred_p10", "pred_p50", "pred_p90", "pred_p95")
+        ]
+        return _enforce_non_crossing_non_negative(*blended)
+
+
 class NegativeBinomialHurdleForecaster:
     """Modelo de Contagem Hurdle / Binomial Negativa (statsmodels) para agravos esparsos (Onda 2).
 

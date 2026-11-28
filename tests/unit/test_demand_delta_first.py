@@ -25,6 +25,7 @@ def _frame(n: int, seed: int = 0) -> pl.DataFrame:
             "chuva_sem_mm": rain,
             "api_max_sem": api,
             "target_delta": delta,
+            "target_y": y0 + delta,
         }
     )
 
@@ -70,3 +71,17 @@ def test_delta_first_is_not_trained_on_anchor_signal() -> None:
     model = ExogenousDeltaForecaster(max_iter=60).fit(df, ("y_origin", "y_roll12", "chuva_sem_mm"))
     assert "y_origin" not in model._feature_cols
     assert "y_roll12" not in model._feature_cols
+
+
+def test_stacked_delta_chooses_weight_on_calibration_and_stays_ordered() -> None:
+    from previsao_leitos.demand.models import StackedDeltaForecaster
+
+    df = _frame(500)
+    feature_cols = ("y_origin", "y_roll4", "y_roll12", "y_dev_roll12", "chuva_sem_mm", "api_max_sem")
+    model = StackedDeltaForecaster(max_iter=40).fit(df, feature_cols)
+    model.fit_calibration(train_df=df, cal_df=df)
+    assert 0.0 <= model.weight <= 0.6
+    pred = model.predict_quantiles(df)
+    assert (pred["pred_p10"] >= 0.0).all()
+    assert (pred["pred_p10"] <= pred["pred_p50"]).all()
+    assert (pred["pred_p50"] <= pred["pred_p90"]).all()

@@ -24,6 +24,7 @@ from previsao_leitos.demand.models import (
     NegativeBinomialHurdleForecaster,
     PooledRidgeDeltaForecaster,
     QuantileGBDTForecaster,
+    StackedDeltaForecaster,
 )
 from previsao_leitos.demand.neural_quantile import NeuralQuantileForecaster
 from previsao_leitos.demand.two_stage import OrthogonalTwoStageOccupancyForecaster
@@ -93,6 +94,10 @@ def _ensemble_top3() -> DemandForecaster:
             ("f041_local_level", _two_stage_local_level),
         )
     )
+
+
+def _stacked_delta() -> StackedDeltaForecaster:
+    return StackedDeltaForecaster(max_iter=120, max_depth=5, random_state=42)
 
 
 def _delta_first() -> ExogenousDeltaForecaster:
@@ -197,6 +202,15 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         fit_mode="train_cal",
         factory=lambda: ConformalFloodCalibrator(base_model=_gbdt_v1()),
         description="Challenger: GBDT monotônico + conformal estático (2023).",
+    ),
+    CandidateSpec(
+        name="stacked_delta",
+        family="gbdt+delta-stack",
+        fit_mode="train_cal",
+        factory=_stacked_delta,
+        description=(
+            "F37: empilhamento campeao x delta-first, peso escolhido na calibracao."
+        ),
     ),
     CandidateSpec(
         name="delta_first",

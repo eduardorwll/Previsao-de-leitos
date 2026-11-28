@@ -26,6 +26,7 @@ monotônicas.
 | **F33-b — Capacidade `existente`** | `--capacity-basis existing` | `+0,56%` (UTI adulto) e `+1,14%` (UTI total) de MASE | ❌ | Corrige o G3 (−66% violações) mas piora a acurácia; candidato opt-in ([ADR-0009](adr/0009-capacidade-permanece-sus.md)) |
 | **F33-c — Fallback `capacity_median`** | `--capacity-fallback capacity_median` | MASE `−0,11%` (melhor) mas coverage `−0,0006` | ❌ | Melhora acurácia, falha critério de cobertura; candidato opt-in ([ADR-0010](adr/0010-fallback-capacidade-permanece-demand-mean.md)) |
 | **F36 — Delta-first exógeno (clínico)** | `--models delta_first` | ΔR² 0,160 (vs 0,225) e MAE pior em 3/6 folds | ❌ | Substituir a âncora piora; sinal exógeno é complementar. Blend fixo (−3,1% MAE) piora 3 folds; próximo passo é stacking condicional ([36](36-delta-first-clinico.md)) |
+| **F37 — Stacking condicional** | `--models stacked_delta` | ΔR² 0,238 (< 0,25) e MAE pior em 3/6 folds | ❌ | Melhora mediana e folds pandêmicas, mas não uniformemente; empilhar só P50 com intervalos AgACI é o próximo passo ([37](37-stacking-condicional.md)) |
 
 > **F23 (momentum de internações)** foi **parcialmente aceito** (ganho em respiratório, `−5,7%`
 > no F04.1) e **permanece** como flag opt-in `--admissions-momentum`.
