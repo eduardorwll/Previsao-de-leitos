@@ -262,6 +262,163 @@ class StackedDeltaForecaster:
         return _enforce_non_crossing_non_negative(*blended)
 
 
+def _entity_col(df: pl.DataFrame) -> str:
+    return "nome_regiao_saude" if "nome_regiao_saude" in df.columns else "entity"
+
+
+def _rolling_volatility(df: pl.DataFrame, *, window: int = 8) -> pl.DataFrame:
+    """Volatilidade causal de `y_origin` por região, alinhada à ordem original das linhas."""
+    entity = _entity_col(df)
+    keys = [entity, "target_ano_epi", "target_semana_epi"]
+    vol = (
+        df.select([*keys, "y_origin"])
+        .sort(keys)
+        .with_columns(
+            pl.col("y_origin")
+             .rolling_std(window_size=window)
+            .over(entity)
+            .alias("_vol")
+        )
+        .select([*keys, "_vol"])
+    )
+    return df.with_row_index("_rid").join(vol, on=keys, how="left").sort("_rid")
+
+
+class RegimeStackedAgaciForecaster:
+    """B1+B2: empilha o P50 (campeao x delta-first) com gate de volatilidade, mantendo
+    os intervalos do AgACI (F37b).
+
+    O peso `w` e o quantil de volatilidade `q` são escolhidos **no ano de calibração**,
+    minimizando o MAE do P50 combinado. Em previsão, o blend é aplicado apenas nas
+    semanas de volatilidade alta (acima do quantil `q`); nas demais, `w = 0`.
+    """
+
+    def __init__(
+        self,
+        *,
+        weights: Sequence[float] = (0.0, 0.15, 0.3, 0.45, 0.6),
+        vol_quantiles: Sequence[float] = (0.5, 0.7, 0.85),
+        vol_window: int = 8,
+        max_iter: int = 120,
+        max_depth: int = 5,
+        random_state: int = 42,
+    ) -> None:
+        self._weights = tuple(float(w) for w in weights)
+        self._vol_qs = tuple(float(q) for q in vol_quantiles)
+        self._win = int(vol_window)
+        self._anchored = QuantileGBDTForecaster(
+            monotone_positive_prefixes=(
+                "chuva_sem_mm",
+                "chuva_montante_multihop",
+                "api_max_sem",
+                "remanso_lagunar_idx",
+                "exposicao_aterro_ativa",
+                "prob_enchente_f03_oof",
+                "severidade_hidro_f03_oof",
+                "el_nino_intensity",
+            ),
+            monotone_negative_prefixes=("frac_floresta",),
+            max_iter=max_iter,
+            max_depth=max_depth,
+            random_state=random_state,
+        )
+        self._delta = ExogenousDeltaForecaster(
+            monotone_positive_prefixes=(
+                "chuva_sem_mm",
+                "chuva_montante_multihop",
+                "api_max_sem",
+                "remanso_lagunar_idx",
+                "exposicao_aterro_ativa",
+                "prob_enchente_f03_oof",
+                "severidade_hidro_f03_oof",
+                "el_nino_intensity",
+            ),
+            monotone_negative_prefixes=("frac_floresta",),
+            max_iter=max_iter,
+            max_depth=max_depth,
+            random_state=random_state,
+        )
+        from previsao_leitos.demand.adaptive_conformal import AgACIConformalCalibrator
+
+        self._agaci = AgACIConformalCalibrator(base_model=self._anchored)
+        self._w: float = 0.0
+        self._q: float = 0.7
+
+    @property
+    def model_name(self) -> str:
+        return "stacked_delta_agaci"
+
+    @property
+    def weight(self) -> float:
+        return self._w
+
+    @property
+    def vol_quantile(self) -> float:
+        return self._q
+
+    def fit(
+        self, train_df: pl.DataFrame, feature_cols: Sequence[str]
+    ) -> RegimeStackedAgaciForecaster:
+        self._anchored.fit(train_df, feature_cols)
+        self._delta.fit(train_df, feature_cols)
+        return self
+
+    def fit_calibration(
+        self, *, cal_df: pl.DataFrame, target_col: str = "target_y"
+    ) -> RegimeStackedAgaciForecaster:
+        self._agaci.fit_calibration(cal_df=cal_df, target_col=target_col)
+        qc = self._anchored.predict_quantiles(cal_df)["pred_p50"].to_numpy().astype(np.float64)
+        qd = self._delta.predict_quantiles(cal_df)["pred_p50"].to_numpy().astype(np.float64)
+        y = cal_df[target_col].to_numpy().astype(np.float64)
+        vol = _rolling_volatility(cal_df, window=self._win)["_vol"].to_numpy().astype(np.float64)
+        best = (float("inf"), 0.0, 0.7)
+        for w in self._weights:
+            for q in self._vol_qs:
+                thr = float(np.nanquantile(vol, q))
+                gate = np.where(vol > thr, w, 0.0)
+                mae = float(np.mean(np.abs(y - ((1.0 - gate) * qc + gate * qd))))
+                if mae < best[0]:
+                    best = (mae, w, q)
+        self._w, self._q = best[1], best[2]
+        return self
+
+    def _blend_p50(self, df: pl.DataFrame, base_p50: np.ndarray) -> np.ndarray:
+        d50 = self._delta.predict_quantiles(df)["pred_p50"].to_numpy().astype(np.float64)
+        vol = _rolling_volatility(df, window=self._win)["_vol"].to_numpy().astype(np.float64)
+        thr = float(np.nanquantile(vol, self._q))
+        gate = np.where(vol > thr, self._w, 0.0)
+        return np.asarray((1.0 - gate) * base_p50 + gate * d50, dtype=np.float64)
+
+    def predict_quantiles_online(
+        self,
+        eval_df: pl.DataFrame,
+        *,
+        target_col: str = "target_y",
+        year_col: str = "target_ano_epi",
+        week_col: str = "target_semana_epi",
+    ) -> pl.DataFrame:
+        q = self._agaci.predict_quantiles_online(
+            eval_df, target_col=target_col, year_col=year_col, week_col=week_col
+        )
+        p50 = self._blend_p50(eval_df, q["pred_p50"].to_numpy().astype(np.float64))
+        return _enforce_non_crossing_non_negative(
+            q["pred_p10"].to_numpy().astype(np.float64),
+            p50,
+            q["pred_p90"].to_numpy().astype(np.float64),
+            q["pred_p95"].to_numpy().astype(np.float64),
+        )
+
+    def predict_quantiles(self, df: pl.DataFrame) -> pl.DataFrame:
+        q = self._agaci.predict_quantiles(df)
+        p50 = self._blend_p50(df, q["pred_p50"].to_numpy().astype(np.float64))
+        return _enforce_non_crossing_non_negative(
+            q["pred_p10"].to_numpy().astype(np.float64),
+            p50,
+            q["pred_p90"].to_numpy().astype(np.float64),
+            q["pred_p95"].to_numpy().astype(np.float64),
+        )
+
+
 class NegativeBinomialHurdleForecaster:
     """Modelo de Contagem Hurdle / Binomial Negativa (statsmodels) para agravos esparsos (Onda 2).
 

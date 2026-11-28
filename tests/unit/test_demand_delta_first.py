@@ -92,3 +92,43 @@ def test_stacked_delta_chooses_weight_on_calibration_and_stays_ordered() -> None
     assert (pred["pred_p10"] >= 0.0).all()
     assert (pred["pred_p10"] <= pred["pred_p50"]).all()
     assert (pred["pred_p50"] <= pred["pred_p90"]).all()
+
+
+def _regime_frame(n_weeks: int = 60) -> pl.DataFrame:
+    rng = np.random.default_rng(3)
+    rows = []
+    for r in range(2):
+        y0 = 100.0 + r * 50
+        for w in range(n_weeks):
+            vol = 40.0 if w > 40 else 5.0
+            delta = rng.normal(scale=vol * 0.05)
+            rows.append(
+                {
+                    "nome_regiao_saude": f"R{r}",
+                    "target_ano_epi": 2023,
+                    "target_semana_epi": w + 1,
+                    "y_origin": y0,
+                    "y_roll12": y0,
+                    "capacidade_sem": y0 * 1.2,
+                    "chuva_sem_mm": rng.uniform(0, 200),
+                    "api_max_sem": rng.uniform(0, 50),
+                    "target_delta": delta,
+                    "target_y": y0 + delta,
+                }
+            )
+    return pl.DataFrame(rows)
+
+
+def test_stacked_delta_agaci_gates_weight_and_keeps_intervals() -> None:
+    from previsao_leitos.demand.models import RegimeStackedAgaciForecaster
+
+    df = _regime_frame()
+    feature_cols = ("chuva_sem_mm", "api_max_sem")
+    model = RegimeStackedAgaciForecaster(max_iter=40).fit(df, feature_cols)
+    model.fit_calibration(cal_df=df)
+    assert 0.0 <= model.weight <= 0.6
+    assert model.vol_quantile in (0.5, 0.7, 0.85)
+    pred = model.predict_quantiles(df)
+    assert (pred["pred_p10"] >= 0.0).all()
+    assert (pred["pred_p10"] <= pred["pred_p50"]).all()
+    assert (pred["pred_p50"] <= pred["pred_p90"]).all()

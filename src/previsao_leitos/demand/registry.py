@@ -24,6 +24,7 @@ from previsao_leitos.demand.models import (
     NegativeBinomialHurdleForecaster,
     PooledRidgeDeltaForecaster,
     QuantileGBDTForecaster,
+    RegimeStackedAgaciForecaster,
     StackedDeltaForecaster,
 )
 from previsao_leitos.demand.neural_quantile import NeuralQuantileForecaster
@@ -94,6 +95,10 @@ def _ensemble_top3() -> DemandForecaster:
             ("f041_local_level", _two_stage_local_level),
         )
     )
+
+
+def _stacked_delta_agaci() -> RegimeStackedAgaciForecaster:
+    return RegimeStackedAgaciForecaster(max_iter=120, max_depth=5, random_state=42)
 
 
 def _stacked_delta() -> StackedDeltaForecaster:
@@ -202,6 +207,17 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         fit_mode="train_cal",
         factory=lambda: ConformalFloodCalibrator(base_model=_gbdt_v1()),
         description="Challenger: GBDT monotônico + conformal estático (2023).",
+    ),
+    CandidateSpec(
+        name="stacked_delta_agaci",
+        family="gbdt+delta-stack-agaci",
+        fit_mode="cal_only",
+        factory=_stacked_delta_agaci,
+        online=True,
+        description=(
+            "F37b: P50 empilhado (campeao x delta) com gate de volatilidade; "
+            "intervalos do AgACI preservados."
+        ),
     ),
     CandidateSpec(
         name="stacked_delta",
