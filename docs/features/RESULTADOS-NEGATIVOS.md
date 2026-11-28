@@ -24,6 +24,7 @@ monotônicas.
 | **F31 — Temperatura média** | `temp_media_sem_c` | `-0,18%` máx., fase `-0,45` sem. | ❌ | Redundante com harmônicos sazonais |
 | **F32 — Neural quantílico (MLP)** | MLP P10–P95 (pinball) | `+2,5%` a `+12,1%` (pior; pior que a persistência em UTI/clínico) | ❌ | Nova classe sem líder **não** quebra a persistência |
 | **F33-b — Capacidade `existente`** | `--capacity-basis existing` | `+0,56%` (UTI adulto) e `+1,14%` (UTI total) de MASE | ❌ | Corrige o G3 (−66% violações) mas piora a acurácia; candidato opt-in ([ADR-0009](adr/0009-capacidade-permanece-sus.md)) |
+| **F33-c — Fallback `capacity_median`** | `--capacity-fallback capacity_median` | MASE `−0,11%` (melhor) mas coverage `−0,0006` | ❌ | Melhora acurácia, falha critério de cobertura; candidato opt-in ([ADR-0010](adr/0010-fallback-capacidade-permanece-demand-mean.md)) |
 
 > **F23 (momentum de internações)** foi **parcialmente aceito** (ganho em respiratório, `−5,7%`
 > no F04.1) e **permanece** como flag opt-in `--admissions-momentum`.

@@ -96,10 +96,21 @@ pré-registrado ("não piorar em nenhum alvo"). A cobertura de UTI adulto melhor
 [ADR-0009](../adr/0009-capacidade-permanece-sus.md); a flag permanece como
 candidato opt-in transparente.
 
-> **Defeito separado identificado:** o fallback de `attach_capacity` usa a média do
-> **alvo (demanda)** como capacidade quando ela é nula — iguala capacidade à demanda
-> e mascara déficits. Constante entre os braços deste A/B; candidato a experimento
-> próprio.
+### F33-c — fallback de capacidade (rejeitado)
+
+O fallback de `attach_capacity` usava a média do **alvo (demanda)** como capacidade
+quando ela é nula/zero — defeito semântico. Testado com flag
+`--capacity-fallback capacity_median`:
+
+| Alvo | MASE `demand_mean` | MASE `capacity_median` | Δ | Pior fold | Coverage |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| UTI adulto | 0,9434 | **0,9423** | **−0,11%** | **1,1079 → 1,0851** | 0,7683 → 0,7676 |
+| Clínico / Resp. | 0,9243 / 0,8662 | iguais | 0,00% | igual | igual |
+
+MASE melhora em 5 de 6 folds (empata no sexto), mas a cobertura cai 0,0006 —
+o critério pré-registrado falha e a promoção é **rejeitada**
+([ADR-0010](../adr/0010-fallback-capacidade-permanece-demand-mean.md)). O defeito
+fica documentado e a correção disponível atrás de flag.
 
 ## Recomendação original (histórico)
 
