@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **Relatório de ideias de mudança e melhoria:** `docs/IDEIAS-MELHORIA.md` — priorização por impacto × esforço (SIVEP, P50 stacking, timing do pico, avaliação por ΔR²/fase, V2 incremental), com metas e critérios de parada. Fundamentado nos achados F33–F37.
 - **Stacking condicional (F37, rejeitado):** `stacked_delta` escolhe o peso campeão×delta na calibração. Melhora a mediana (MASE 0,9219; ΔR² 0,238) e as folds pandêmicas, mas falha o critério (ΔR² < 0,25 e MAE pior em 3 folds). Documentado em `RESULTADOS-NEGATIVOS`.
 - **Delta-first exógeno (F36, rejeitado):** candidato `delta_first` (mesma arquitetura, sem features de âncora). Falha o critério pré-registrado: ΔR² 0,160 < 0,25 e MAE pior em 3/6 folds. Diagnóstico de blend mostra complementaridade (−3,1% MAE pooled, mas 3 folds piores), sugerindo stacking condicional; documentado em `RESULTADOS-NEGATIVOS`.
 - **Auditoria da âncora (F35) + instrumentação:** para UTI adulto, o modelo **não adiciona variância explicada** sobre `y_origin` (ΔR² = 0,00 pp), corrige a âncora em 5,4% e explica 3,7% da mudança semanal; é nowcast, não previsão. Clínico explica 13,4% do delta (ganho 7,4%) e respiratório 22,5% (ganho 12,9%). Resultado documentado com Diebold–Mariano e teste de horizonte. A régua passa a expor `delta_r2` e `sign_hit` por fold (`delta_r2_median`/`sign_hit_median` no sumário).
