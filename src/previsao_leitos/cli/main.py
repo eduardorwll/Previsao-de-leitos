@@ -731,6 +731,7 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
             seed=args.seed,
             admissions_momentum=args.admissions_momentum,
             capacity_basis=args.capacity_basis,
+            capacity_fallback=args.capacity_fallback,
             run_id=run_id,
         )
         fold_frames.append(result.fold_metrics.with_columns(pl.lit(spec.key).alias("target")))
@@ -930,6 +931,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help="Inclui internações por causa (com defasagens) como features.",
+    )
+    p_bt.add_argument(
+        "--capacity-fallback",
+        choices=("demand_mean", "capacity_median"),
+        default="demand_mean",
+        help=(
+            "Fallback quando a capacidade e nula/zero: 'demand_mean' (historico) "
+            "ou 'capacity_median' (mediana da capacidade no treino)."
+        ),
     )
     p_bt.add_argument(
         "--capacity-basis",

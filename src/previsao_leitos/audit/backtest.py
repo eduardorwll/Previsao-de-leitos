@@ -26,6 +26,7 @@ from previsao_leitos.audit.metrics import pinball_loss
 from previsao_leitos.audit.model_benchmark import run_benchmark
 from previsao_leitos.demand.modeling import (
     CapacityBasis,
+    CapacityFallback,
     ModelingSplits,
     make_modeling_splits,
 )
@@ -282,6 +283,7 @@ def run_rolling_backtest(
     allow_holdout: bool = False,
     admissions_momentum: bool = False,
     capacity_basis: CapacityBasis = "sus",
+    capacity_fallback: CapacityFallback = "demand_mean",
     run_id: str = "backtest",
 ) -> BacktestResult:
     """Roda o benchmark em cada fold e consolida a régua."""
@@ -305,6 +307,7 @@ def run_rolling_backtest(
             allow_holdout=allow_holdout,
             admissions_momentum=admissions_momentum,
             capacity_basis=capacity_basis,
+            capacity_fallback=capacity_fallback,
         )
         result = run_benchmark(
             splits,

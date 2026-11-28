@@ -81,6 +81,9 @@ class TargetSpec:
 #: Base de capacidade: SUS declarado (`sus`) ou todos os leitos existentes (`existing`).
 CapacityBasis = Literal["sus", "existing"]
 
+#: Origem do fallback quando a capacidade é nula/zero no treino.
+CapacityFallback = Literal["demand_mean", "capacity_median"]
+
 
 TARGET_SPECS: dict[str, TargetSpec] = {
     "uti_adulto": TargetSpec(
@@ -177,12 +180,18 @@ def attach_capacity(
     spec: TargetSpec,
     *,
     capacity_basis: CapacityBasis = "sus",
+    capacity_fallback: CapacityFallback = "demand_mean",
 ) -> pl.DataFrame:
     """Deriva `capacidade_sem` na unidade do alvo, com fallback causal (`<= 2022`).
 
     `capacity_basis="existing"` usa todos os leitos existentes (SUS ou não) e só
-    está disponível para alvos que declaram `capacity_column_alt`. O default
-    reproduz o comportamento histórico (`sus`).
+    está disponível para alvos que declaram `capacity_column_alt`.
+
+    `capacity_fallback` define o valor usado quando a capacidade é nula/zero:
+    `demand_mean` (histórico) usa a média do alvo no treino — o que iguala
+    capacidade à demanda média e mascara déficits; `capacity_median` usa a
+    mediana da própria capacidade positiva no treino. Defaults preservam o
+    comportamento histórico.
     """
     column = spec.capacity_column if capacity_basis == "sus" else spec.capacity_column_alt
     if column is None:
@@ -194,19 +203,33 @@ def attach_capacity(
         raise DataContractError(
             f"Coluna de capacidade '{column}' ausente para o alvo '{spec.key}'."
         )
+    train = panel.filter(pl.col("ano_epi") <= 2022)
     fallback = (
-        panel.filter(pl.col("ano_epi") <= 2022)
-        .group_by("nome_regiao_saude")
-        .agg(pl.col(spec.column).mean().alias("_mean_tr"))
+        train.group_by("nome_regiao_saude")
+        .agg(
+            pl.col(spec.column).mean().alias("_mean_tr"),
+            pl.col(column).filter(pl.col(column) > 0.0).median().alias("_cap_med"),
+        )
         .with_columns(
             pl.when(pl.col("_mean_tr") >= spec.large_region_threshold)
             .then(pl.lit("grande"))
             .otherwise(pl.lit("interior"))
             .alias("porte_regional"),
-            pl.col("_mean_tr").clip(lower_bound=1.0).alias("_fallback_cap"),
         )
-        .select(["nome_regiao_saude", "porte_regional", "_fallback_cap"])
     )
+    if capacity_fallback == "capacity_median":
+        fallback = fallback.with_columns(
+            pl.when(pl.col("_cap_med").is_not_null() & (pl.col("_cap_med") > 0.0))
+            .then(pl.col("_cap_med") * spec.capacity_scale)
+            .otherwise(pl.col("_mean_tr"))
+            .clip(lower_bound=1.0)
+            .alias("_fallback_cap")
+        )
+    else:
+        fallback = fallback.with_columns(
+            pl.col("_mean_tr").clip(lower_bound=1.0).alias("_fallback_cap")
+        )
+    fallback = fallback.select(["nome_regiao_saude", "porte_regional", "_fallback_cap"])
     return panel.join(fallback, on="nome_regiao_saude", how="left").with_columns(
         pl.when(
             pl.col(column).is_not_null() & (pl.col(column) > 0.0)
@@ -239,6 +262,7 @@ def make_modeling_splits(
     allow_holdout: bool = False,
     admissions_momentum: bool = False,
     capacity_basis: CapacityBasis = "sus",
+    capacity_fallback: CapacityFallback = "demand_mean",
 ) -> ModelingSplits:
     """Constrói `train`/`cal`/`eval` causais para um alvo, sem tocar no holdout."""
     spec = ALL_TARGET_SPECS[target] if isinstance(target, str) else target
@@ -250,7 +274,9 @@ def make_modeling_splits(
         )
     validate_modeling_panel(panel, spec)
 
-    enriched = attach_capacity(panel, spec, capacity_basis=capacity_basis)
+    enriched = attach_capacity(
+        panel, spec, capacity_basis=capacity_basis, capacity_fallback=capacity_fallback
+    )
     dynamic_cols: tuple[str, ...] = DYNAMIC_FEATURE_COLS
     if admissions_momentum:
         missing_adm = [c for c in ADMISSIONS_MOMENTUM_COLS if c not in enriched.columns]

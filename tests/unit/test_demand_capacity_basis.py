@@ -49,3 +49,13 @@ def test_attach_capacity_existing_falls_back_to_training_mean_when_zero() -> Non
 def test_attach_capacity_existing_rejects_target_without_alternative() -> None:
     with pytest.raises(DataContractError, match="não declara capacidade"):
         attach_capacity(_panel(), TARGET_SPECS["clinico"], capacity_basis="existing")
+
+
+def test_attach_capacity_fallback_capacity_median() -> None:
+    # R2 tem uma unica capacidade positiva no treino (20) -> fallback = 20*7 = 140
+    # (em vez de 10, a media do alvo usada pelo default historico)
+    out = attach_capacity(
+        _panel(), TARGET_SPECS["uti_adulto"], capacity_fallback="capacity_median"
+    )
+    r2 = out.filter(pl.col("nome_regiao_saude") == "R2")["capacidade_sem"].to_list()
+    assert r2 == [140.0, 140.0]
