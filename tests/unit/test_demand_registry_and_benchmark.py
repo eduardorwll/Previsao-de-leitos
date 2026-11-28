@@ -227,11 +227,17 @@ def test_eligibility_requires_coverage_and_monotonicity() -> None:
             "mase_vs_pers": [0.99, 0.95, 1.10],
             "cobertura_p10_p90": [0.85, 0.70, 0.90],
             "monotonic_violations": [0, 0, 3],
+            "delta_r2": [0.30, 0.10, 0.50],
+            "sign_hit": [0.65, 0.55, 0.70],
         }
     )
     table = summarize_eligibility(metrics)
     flags = dict(zip(table["candidate"].to_list(), table["eligible"].to_list(), strict=True))
     assert flags == {"a": True, "b": False, "c": False}
+    skill = dict(
+        zip(table["candidate"].to_list(), table["predictive_skill"].to_list(), strict=True)
+    )
+    assert skill == {"a": True, "b": False, "c": True}
     # Elegíveis primeiro, depois por MASE.
     assert table["candidate"].to_list()[0] == "a"
 
@@ -361,28 +367,23 @@ def test_benchmark_exposes_percentage_error_columns() -> None:
 
 
 def test_delta_skill_rewards_real_change_prediction() -> None:
-    from previsao_leitos.audit.backtest import _delta_skill
+    from previsao_leitos.audit.model_benchmark import delta_skill
 
-    ranked = pl.DataFrame(
-        {"y_origin": [10.0, 20.0, 30.0, 40.0], "target_y": [11.0, 22.0, 33.0, 44.0]}
-    )
-    perfect = pl.DataFrame({"pred_p50": [11.0, 22.0, 33.0, 44.0]})
-    r2, hit = _delta_skill(ranked, perfect)
+    y0 = [10.0, 20.0, 30.0, 40.0]
+    obs = [11.0, 22.0, 33.0, 44.0]
+    r2, hit = delta_skill(y0, obs, [11.0, 22.0, 33.0, 44.0])
     assert r2 == pytest.approx(1.0)
     assert hit == pytest.approx(1.0)
 
     # Prever "não mudar" é exatamente a persistência: R² = 0.
-    flat = pl.DataFrame({"pred_p50": [10.0, 20.0, 30.0, 40.0]})
-    r2_flat, _ = _delta_skill(ranked, flat)
+    r2_flat, _ = delta_skill(y0, obs, y0)
     assert r2_flat == pytest.approx(0.0)
 
     # Previsão invertida é pior que não prever.
-    inverse = pl.DataFrame({"pred_p50": [9.0, 18.0, 27.0, 36.0]})
-    r2_bad, _ = _delta_skill(ranked, inverse)
+    r2_bad, _ = delta_skill(y0, obs, [9.0, 18.0, 27.0, 36.0])
     assert r2_bad < 0.0
 
-    missing = pl.DataFrame({"target_y": [1.0]})
-    r2_nan, hit_nan = _delta_skill(missing, perfect)
+    r2_nan, hit_nan = delta_skill([1.0], [1.0], [1.0])
     assert np.isnan(r2_nan) and np.isnan(hit_nan)
 
 
@@ -396,3 +397,36 @@ def test_backtest_summary_exposes_delta_skill_columns() -> None:
     assert {"delta_r2_median", "sign_hit_median"}.issubset(set(result.summary.columns))
     assert "delta_r2" in result.fold_metrics.columns
     assert "sign_hit" in result.fold_metrics.columns
+
+
+def _decision_metrics(challenger_delta: float) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "candidate": ["gbdt_agaci", "challenger"],
+            "status": ["ok", "ok"],
+            "mase_vs_pers": [0.95, 0.90],
+            "pinball_p95": [1.0, 1.0],
+            "cobertura_p10_p90": [0.81, 0.81],
+            "peak_timing_error_weeks": [4.0, 4.0],
+            "monotonic_violations": [0, 0],
+            "delta_r2": [0.08, challenger_delta],
+            "sign_hit": [0.63, 0.60],
+        }
+    )
+
+
+def test_delta_gate_blocks_challenger_that_only_mirrors_anchor() -> None:
+    from previsao_leitos.audit.model_benchmark import _evaluate_decisions
+
+    table = _evaluate_decisions(_decision_metrics(0.05))
+    row = table.filter(pl.col("candidate") == "challenger").row(0, named=True)
+    assert row["decision"] == "REJECT"
+    assert "delta_r2" in row["summary"]
+
+
+def test_delta_gate_allows_challenger_with_real_change_skill() -> None:
+    from previsao_leitos.audit.model_benchmark import _evaluate_decisions
+
+    table = _evaluate_decisions(_decision_metrics(0.30))
+    row = table.filter(pl.col("candidate") == "challenger").row(0, named=True)
+    assert row["decision"] == "PROMOTE"

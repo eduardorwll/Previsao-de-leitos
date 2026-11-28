@@ -190,6 +190,35 @@ def _region_comparison(
     return table.filter(pl.col("n_obs") >= _MIN_ROWS_FOR_REGION_TABLE)
 
 
+#: Piso pré-registrado de habilidade sobre a mudança para reivindicar "previsão".
+MIN_DELTA_R2: float = 0.20
+
+
+def delta_skill(
+    y_origin: Any, observed: Any, prediction: Any
+) -> tuple[float, float]:
+    """Habilidade sobre a mudança: R² do delta (vs. "não mudar") e acerto de sinal.
+
+    `delta_r2 = 1 - SSE(d_real - d_pred) / SSE(d_real)`, com `d = valor - y_origin`.
+    O denominador é exatamente a persistência: 0 = nenhuma habilidade em prever a
+    mudança; 1 = previsão perfeita; negativo = pior que não prever.
+    """
+    y0 = np.asarray(y_origin, dtype=np.float64)
+    obs = np.asarray(observed, dtype=np.float64)
+    pred = np.asarray(prediction, dtype=np.float64)
+    d_real = obs - y0
+    d_pred = pred - y0
+    sst = float(np.sum(d_real**2))
+    delta_r2 = float("nan") if sst <= 0.0 else 1.0 - float(np.sum((d_real - d_pred) ** 2)) / sst
+    mask = np.abs(d_real) > 1e-9
+    sign_hit = (
+        float(np.mean(np.sign(d_pred[mask]) == np.sign(d_real[mask])))
+        if bool(mask.any())
+        else float("nan")
+    )
+    return delta_r2, sign_hit
+
+
 def _metric_row(
     *,
     spec: CandidateSpec,
@@ -200,6 +229,8 @@ def _metric_row(
     fit_seconds: float,
     predict_seconds: float,
     n_obs: int,
+    delta_r2: float = float("nan"),
+    sign_hit: float = float("nan"),
 ) -> dict[str, object]:
     return {
         "candidate": spec.name,
@@ -228,6 +259,8 @@ def _metric_row(
         "fit_seconds": fit_seconds,
         "predict_seconds": predict_seconds,
         "n_obs": n_obs,
+        "delta_r2": delta_r2,
+        "sign_hit": sign_hit,
     }
 
 
@@ -315,6 +348,11 @@ def run_benchmark(
                 if _SHOCK_COL in splits.eval_df.columns
                 else None
             )
+            delta_r2, sign_hit = delta_skill(
+                splits.eval_df["y_origin"].to_numpy(),
+                splits.eval_df["target_y"].to_numpy(),
+                preds["pred_p50"].to_numpy(),
+            )
             pct = percentage_error_summary(
                 splits.eval_df["target_y"].to_numpy(),
                 preds["pred_p50"].to_numpy(),
@@ -330,6 +368,8 @@ def run_benchmark(
                     fit_seconds=fit_seconds,
                     predict_seconds=predict_seconds,
                     n_obs=scored.height,
+                    delta_r2=delta_r2,
+                    sign_hit=sign_hit,
                 )
             )
             prediction_frames.append(
@@ -413,6 +453,7 @@ def summarize_eligibility(
     *,
     min_coverage: float = 0.80,
     max_violations: int = 0,
+    min_delta_r2: float = MIN_DELTA_R2,
 ) -> pl.DataFrame:
     """Modelos que satisfazem os pisos duros de cobertura e monotonicidade.
 
@@ -421,6 +462,9 @@ def summarize_eligibility(
     de acurácia.
     """
     ok = metrics_df.filter(pl.col("status") == "ok")
+    for optional in ("delta_r2", "sign_hit"):
+        if optional not in ok.columns:
+            ok = ok.with_columns(pl.lit(None, dtype=pl.Float64).alias(optional))
     if ok.height == 0:
         return pl.DataFrame(
             schema={
@@ -428,7 +472,10 @@ def summarize_eligibility(
                 "mase_vs_pers": pl.Float64,
                 "cobertura_p10_p90": pl.Float64,
                 "monotonic_violations": pl.Int64,
+                "delta_r2": pl.Float64,
+                "sign_hit": pl.Float64,
                 "eligible": pl.Boolean,
+                "predictive_skill": pl.Boolean,
             }
         )
     return (
@@ -438,13 +485,16 @@ def summarize_eligibility(
                 "mase_vs_pers",
                 "cobertura_p10_p90",
                 "monotonic_violations",
+                "delta_r2",
+                "sign_hit",
             ]
         )
         .with_columns(
             (
                 (pl.col("cobertura_p10_p90") >= min_coverage)
                 & (pl.col("monotonic_violations") <= max_violations)
-            ).alias("eligible")
+            ).alias("eligible"),
+            (pl.col("delta_r2") >= min_delta_r2).fill_null(False).alias("predictive_skill"),
         )
         .sort(["eligible", "mase_vs_pers"], descending=[True, False])
     )
@@ -464,8 +514,15 @@ def _scorecard_from_row(row: dict[str, Any], *, prefix: str) -> ModelScorecard:
     )
 
 
-def _evaluate_decisions(metrics_df: pl.DataFrame) -> pl.DataFrame:
-    """Compara cada candidato contra o campeão registrado (catraca quantílica)."""
+def _evaluate_decisions(
+    metrics_df: pl.DataFrame, *, min_delta_r2: float = MIN_DELTA_R2
+) -> pl.DataFrame:
+    """Compara cada candidato contra o campeão registrado (catraca quantílica).
+
+    Gate secundário: um challenger que vence no MASE mas tem `delta_r2` abaixo do
+    piso — e não melhor que o campeão — não é promovido; o ganho vem da âncora,
+    não de previsão da mudança.
+    """
     champion_name = champion_spec().name
     ok = metrics_df.filter(pl.col("status") == "ok").to_dicts()
     champion_row = next((row for row in ok if row["candidate"] == champion_name), None)
@@ -486,6 +543,7 @@ def _evaluate_decisions(metrics_df: pl.DataFrame) -> pl.DataFrame:
     )
     ratchet = ChampionChallengerRatchet(criteria)
     champion = _scorecard_from_row(champion_row, prefix="champion")
+    champion_delta = float(champion_row.get("delta_r2") or float("nan"))
     rows: list[dict[str, Any]] = []
     for row in ok:
         if row["candidate"] == champion_name:
@@ -494,12 +552,28 @@ def _evaluate_decisions(metrics_df: pl.DataFrame) -> pl.DataFrame:
             champion=champion,
             challenger=_scorecard_from_row(row, prefix="challenger"),
         )
+        decision = evaluation.decision
+        summary = evaluation.summary
+        challenger_delta = float(row.get("delta_r2") or float("nan"))
+        if (
+            decision == "PROMOTE"
+            and np.isfinite(challenger_delta)
+            and challenger_delta < min_delta_r2
+            and (not np.isfinite(champion_delta) or challenger_delta <= champion_delta)
+        ):
+            decision = "REJECT"
+            summary = (
+                f"{summary} Gate delta_r2: {challenger_delta:.3f} < piso {min_delta_r2:.2f} "
+                "e não supera o campeão; ganho de MASE vem da âncora, não da mudança."
+            )
         rows.append(
             {
                 "candidate": row["candidate"],
                 "champion": champion_name,
-                "decision": evaluation.decision,
-                "summary": evaluation.summary,
+                "decision": decision,
+                "delta_r2": challenger_delta,
+                "champion_delta_r2": champion_delta,
+                "summary": summary,
             }
         )
     return pl.DataFrame(rows, infer_schema_length=None)

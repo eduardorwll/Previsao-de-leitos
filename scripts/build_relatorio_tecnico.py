@@ -30,10 +30,10 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs/RELEASES/v1.6.0-relatorio-tecnico"
+OUT = ROOT / "docs/RELEASES/v1.7.0-relatorio-tecnico"
 HTML_OUT = ROOT / "reports/relatorios"
 FIG = OUT / "figures"
-VERSION = "v1.6.0"
+VERSION = "v1.7.0"
 TODAY = date(2026, 11, 28).isoformat()
 
 PALETTE = {
@@ -63,7 +63,7 @@ def _git_sha() -> str:
 
 
 def load_summary() -> dict[tuple[str, str], dict]:
-    df = pl.read_csv(ROOT / "reports/runs/v15_champion/backtest_summary.csv")
+    df = pl.read_csv(ROOT / "reports/runs/v17_champion/backtest_summary.csv")
     out: dict[tuple[str, str], dict] = {}
     for row in df.iter_rows(named=True):
         out[(row["target"], row["candidate"])] = row
@@ -71,7 +71,7 @@ def load_summary() -> dict[tuple[str, str], dict]:
 
 
 def load_folds() -> pl.DataFrame:
-    return pl.read_csv(ROOT / "reports/runs/v15_champion/backtest_folds.csv").filter(
+    return pl.read_csv(ROOT / "reports/runs/v17_champion/backtest_folds.csv").filter(
         pl.col("candidate").is_in([CHAMPION, "persistencia"])
     )
 
@@ -301,6 +301,26 @@ def fig_phase(summary) -> str:
     return save(fig, "fig7_phase.png")
 
 
+def fig_delta_skill(summary) -> str:
+    targets = ["uti_adulto", "clinico", "respiratorio"]
+    xs = [summary[(t, CHAMPION)]["mase_median"] for t in targets]
+    ys = [summary[(t, CHAMPION)]["delta_r2_median"] for t in targets]
+    colors = [PALETTE["red"], PALETTE["green"], PALETTE["blue"]]
+    fig, ax = plt.subplots(figsize=(6.4, 3.2))
+    ax.axhline(0.20, color=PALETTE["red"], ls="--", lw=1, label="Piso de previsão (ΔR² = 0,20)")
+    ax.axvline(1.0, color=PALETTE["gray"], ls=":", lw=1, label="Empate com persistência (MASE = 1)")
+    for x, y, c, t in zip(xs, ys, colors, targets, strict=False):
+        ax.scatter(x, y, s=90, color=c, zorder=3)
+        ax.annotate(TARGET_LABEL[t], (x, y), textcoords="offset points", xytext=(8, 6), fontsize=8)
+    ax.set_xlim(min(xs) - 0.03, 1.01)
+    ax.set_ylim(0.0, max(ys) + 0.06)
+    ax.set_xlabel("MASE (menor = melhor)")
+    ax.set_ylabel("ΔR² da mudança (maior = melhor)")
+    ax.legend(fontsize=7, loc="lower left")
+    ax.set_title("Fig. 8 — Nível vs. mudança: onde há previsão de verdade")
+    return save(fig, "fig8_delta_skill.png")
+
+
 # --------------------------------------------------------------------------- #
 # HTML
 # --------------------------------------------------------------------------- #
@@ -312,6 +332,11 @@ def table(headers: list[str], rows: list[list[str]], cls: str = "") -> str:
     th = "".join(f"<th>{h}</th>" for h in headers)
     body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
     return f'<table class="{cls}"><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>'
+
+
+def pt(value: float, digits: int) -> str:
+    """Formata número com vírgula decimal (pt-BR)."""
+    return f"{value:.{digits}f}".replace(".", ",")
 
 
 def kpi(value: str, label: str, note: str, tone: str = "") -> str:
@@ -333,6 +358,8 @@ def build_html(data: dict) -> str:
     mase = {t: s[(t, CHAMPION)]["mase_median"] for t in TARGET_LABEL}
     cov = {t: s[(t, CHAMPION)]["coverage_median"] for t in TARGET_LABEL}
     phase = {t: s[(t, CHAMPION)]["peak_abs_median"] for t in TARGET_LABEL}
+    delta_r2 = {t: s[(t, CHAMPION)]["delta_r2_median"] for t in TARGET_LABEL}
+    sign_hit = {t: s[(t, CHAMPION)]["sign_hit_median"] for t in TARGET_LABEL}
     worst = {t: s[(t, CHAMPION)]["mase_worst"] for t in TARGET_LABEL}
 
     anchor = anchor_entities(data["preds"])[0]
@@ -355,17 +382,17 @@ def build_html(data: dict) -> str:
         week_rows.append(
             [
                 str(row["target_week"]),
-                f"{row['chuva_montante_multihop'] or 0:.1f}",
-                f"{p50:.1f}",
-                f"{p90:.1f}",
-                f"{obs:.1f}",
-                f"{err:+.1f}%",
+                pt(row["chuva_montante_multihop"] or 0, 1),
+                pt(p50, 1),
+                pt(p90, 1),
+                pt(obs, 1),
+                f"{err:+.1f}%".replace(".", ","),
                 "sim" if inside else "não",
             ]
         )
 
     inv_rows = [
-        [f"<code>{html.escape(i['name'])}</code>", f"{i['rows']:,}".replace(",", "."), str(i["cols"]), f"{i['mb']:.1f}"]
+        [f"<code>{html.escape(i['name'])}</code>", f"{i['rows']:,}".replace(",", "."), str(i["cols"]), pt(i["mb"], 1)]
         for i in data["inventory"][:12]
     ]
     adr_tbl = table(["ADR", "Decisão"], [[f"<b>{c}</b>", html.escape(t)] for c, t in data["adrs"]])
@@ -397,7 +424,7 @@ def build_html(data: dict) -> str:
         ["PyMC / NumPyro", "Bayes hierárquico (NUTS)", "Challenger"],
         ["SimPy", "Simulação operacional de contingência", "Auditoria"],
         ["statsmodels", "BSTS contrafactual", "Auditoria"],
-        ["pytest / pytest-cov", "236 testes, cobertura 84%", "Gate"],
+        ["pytest / pytest-cov", "242 testes, cobertura 85%", "Gate"],
         ["ruff / mypy", "Lint e tipagem (--strict)", "Gate"],
         ["pip-audit", "Vulnerabilidades de dependências", "Gate"],
     ]
@@ -537,20 +564,24 @@ def build_html(data: dict) -> str:
     encyclo_html = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in encyclo)
 
     metrics_rows = [
-        ["MASE — UTI adulto", f"{mase['uti_adulto']:.4f}", "Persistência (1,000)", "≈6% menos erro que repetir a semana atual"],
-        ["MASE — clínico", f"{mase['clinico']:.4f}", "Persistência (1,000)", "≈8% menos erro"],
-        ["MASE — respiratório", f"{mase['respiratorio']:.4f}", "Persistência (1,000)", "≈13% menos erro"],
-        ["Cobertura P10–P90 — UTI", f"{cov['uti_adulto']*100:.1f}%", "Nominal 80%", "No alvo (1,4 pp acima)"],
-        ["Cobertura — clínico", f"{cov['clinico']*100:.1f}%", "Nominal 80%", "Levemente acima (bandas conservadoras)"],
-        ["Cobertura — respiratório", f"{cov['respiratorio']*100:.1f}%", "Nominal 80%", "No alvo"],
-        ["Pior fold — UTI", f"{worst['uti_adulto']:.4f}", "Persistência (1,000)", "2020: ainda acima de 1, por choque de regime"],
-        ["Erro de fase — UTI", f"{phase['uti_adulto']:.2f} sem.", "Persistência (1,92)", "Pico chega ~3,6 semanas depois do previsto"],
-        ["Erro de fase — clínico", f"{phase['clinico']:.2f} sem.", "Persistência (2,00)", "Pico ~2,5 semanas atrasado"],
-        ["Erro de fase — respiratório", f"{phase['respiratorio']:.2f} sem.", "Persistência (3,63)", "Pico ~2,6 semanas atrasado"],
+        ["MASE — UTI adulto", pt(mase["uti_adulto"], 4), "Persistência (1,000)", "≈6% menos erro que repetir a semana atual"],
+        ["MASE — clínico", pt(mase["clinico"], 4), "Persistência (1,000)", "≈8% menos erro"],
+        ["MASE — respiratório", pt(mase["respiratorio"], 4), "Persistência (1,000)", "≈13% menos erro"],
+        ["Cobertura P10–P90 — UTI", pt(cov["uti_adulto"] * 100, 1) + "%", "Nominal 80%", "No alvo (1,4 pp acima)"],
+        ["Cobertura — clínico", pt(cov["clinico"] * 100, 1) + "%", "Nominal 80%", "Levemente acima (bandas conservadoras)"],
+        ["Cobertura — respiratório", pt(cov["respiratorio"] * 100, 1) + "%", "Nominal 80%", "No alvo"],
+        ["Pior fold — UTI", pt(worst["uti_adulto"], 4), "Persistência (1,000)", "2020: ainda acima de 1, por choque de regime"],
+        ["Erro de fase — UTI", pt(phase["uti_adulto"], 2) + " sem.", "Persistência (1,92)", "Pico chega ~3,6 semanas depois do previsto"],
+        ["Erro de fase — clínico", pt(phase["clinico"], 2) + " sem.", "Persistência (2,00)", "Pico ~2,5 semanas atrasado"],
+        ["Erro de fase — respiratório", pt(phase["respiratorio"], 2) + " sem.", "Persistência (3,63)", "Pico ~2,6 semanas atrasado"],
+        ["ΔR² da mudança — UTI", pt(delta_r2["uti_adulto"], 3), "0 = persistência", "Explica só 7,8% da mudança: nowcast"],
+        ["ΔR² da mudança — clínico", pt(delta_r2["clinico"], 3), "0 = persistência", "Habilidade real, modesta"],
+        ["ΔR² da mudança — respiratório", pt(delta_r2["respiratorio"], 3), "0 = persistência", "Próximo do piso de 0,20"],
+        ["Acerto de sinal — UTI", pt(sign_hit["uti_adulto"] * 100, 1) + "%", "50% = moeda", "Direção levemente melhor que o acaso"],
         ["Violações monotônicas", "0", "Esperado: 0", "Respostas fisicamente coerentes"],
-        ["G1 — VIF máximo", f"{gates['G1']['observed_value']:.2f}", "Limite 5,00", "Colinearidade estrutural de estáticas"],
-        ["G3 — razão de ocupação", f"{gates['G3']['observed_value']*100:.0f}%", "Limite 130%", "Subcontagem CNES 2020–2022"],
-        ["G4 — queda de cauda", f"{gates['G4']['observed_value']:.1f}%", "Limite 25%", "Sazonalidade (semana 52), não censura"],
+        ["G1 — VIF máximo", pt(gates["G1"]["observed_value"], 2), "Limite 5,00", "Colinearidade estrutural de estáticas"],
+        ["G3 — razão de ocupação", pt(gates["G3"]["observed_value"] * 100, 0) + "%", "Limite 130%", "Subcontagem CNES 2020–2022"],
+        ["G4 — queda de cauda", pt(gates["G4"]["observed_value"], 1) + "%", "Limite 25%", "Sazonalidade (semana 52), não censura"],
     ]
     metrics_tbl = table(["Métrica", "Valor", "Comparação", "Leitura prática"], metrics_rows)
 
@@ -620,7 +651,7 @@ li {{ margin-bottom: 3px; }}
   <div class="sub" style="margin-top:6px">Campeão: <b>gbdt_agaci</b> — GBDT quantílico (P50) + AgACI adaptativo (intervalos)</div>
   <div class="meta">
     <div><b>Commit</b>{sha}</div>
-    <div><b>Testes</b>236 passando · 84% cobertura</div>
+    <div><b>Testes</b>242 passando · 85% cobertura</div>
     <div><b>Holdout</b>2025 lacrado (não lido)</div>
     <div><b>Escopo</b>30 regiões · 2010–2024</div>
   </div>
@@ -641,11 +672,11 @@ Artefatos exclusivamente de pesquisa e avaliação metodológica. LGPD: zero PII
 
 <h3>Indicadores executivos</h3>
 <div class="kpis">
-  {kpi(f"{mase['uti_adulto']:.4f}", "MASE — UTI adulto", "vs. persistência (1,000)")}
-  {kpi(f"{mase['respiratorio']:.4f}", "MASE — respiratório", "≈13% menos erro que persistir")}
-  {kpi(f"{cov['uti_adulto']*100:.1f}%", "Cobertura P10–P90", "nominal 80% · AgACI")}
-  {kpi(f"{phase['uti_adulto']:.1f} sem.", "Erro de fase (UTI)", "pico chega atrasado", "warn")}
-  {kpi("1,83×", "Choque pandêmico 2021", "ocupação UTI vs. 2019", "warn")}
+  {kpi(pt(mase["uti_adulto"], 4), "MASE — UTI adulto", "vs. persistência (1,000)")}
+  {kpi(pt(mase["respiratorio"], 4), "MASE — respiratório", "≈13% menos erro que persistir")}
+  {kpi(pt(cov["uti_adulto"] * 100, 1) + "%", "Cobertura P10–P90", "nominal 80% · AgACI")}
+  {kpi(pt(delta_r2["uti_adulto"], 3), "ΔR² da mudança (UTI)", "0 = só repete a âncora", "warn")}
+  {kpi(pt(phase["uti_adulto"], 1) + " sem.", "Erro de fase (UTI)", "pico chega atrasado", "warn")}
   {kpi("2 FAIL · 1 WARN", "Higiene G1/G3/G4", "causas diagnosticadas", "bad")}
 </div>
 
@@ -688,12 +719,17 @@ O leve excesso em clínico é conservadorismo, não erro de calibração.</figca
 termina em 2018 e 2019, antes da pandemia. A partir de 2022, quando o treino já contém 2020–2021,
 o desempenho volta a ficar consistentemente abaixo de 1.</figcaption></figure>
 
+<figure class="fig">{b64img(data['figs']['skill'], 'Nível vs mudança')}
+<figcaption><b>Fig. 8</b> — MASE (nível) no eixo horizontal e ΔR² da mudança no vertical. Os três
+alvos parecem próximos no MASE, mas só clínico cruza o piso de 0,20 de habilidade sobre a mudança;
+UTI fica em 0,078. É a diferença entre <b>nowcast</b> e <b>previsão</b>.</figcaption></figure>
+
 {metrics_tbl}
 
-<div class="box alert"><b>Leitura honesta:</b> o ganho de acurácia é real, mas modesto (6–13%).
-A calibração foi resolvida (cobertura ~80%). O problema que resta é o <b>erro de fase</b>: o pico
-previsto chega de 2,5 a 3,6 semanas depois do observado, e nenhuma métrica de acurácia corrige isso
-porque a informação necessária ainda não existe no painel.</div>
+<div class="box alert"><b>Leitura honesta:</b> o ganho de acurácia é real, mas modesto (6–13%), e o
+MASE é dominado pela âncora: em UTI, o modelo acrescenta <b>zero</b> variância explicada sobre a
+ocupação de duas semanas antes (ΔR² = 0,00) e explica apenas 7,8% da mudança. O problema que resta é
+o <b>erro de fase</b>: o pico previsto chega de 2,5 a 3,6 semanas depois do observado.</div>
 </div>
 
 <!-- CAPÍTULO 3 -->
@@ -787,6 +823,11 @@ respeito sem prometer o que os dados não sustentam.</p>
 ausência dele, nowcasting por wastewater. É o único caminho identificado que ataca o erro de fase;
 todos os outros experimentos falharam nesse eixo.</div>
 
+<div class="box insight"><b>Gate secundário (novo):</b> um challenger que vence no MASE mas tem
+ΔR² abaixo de <b>0,20</b> — e não supera o campeão nesse eixo — não é promovido. Isso impede que
+“copiar melhor a âncora” seja confundido com previsão. O campeão atual (UTI, ΔR² = 0,078) é
+explicitamente rotulado como <b>nowcast</b>, não como modelo preditivo.</div>
+
 <h3>6.2 Experimentos rejeitados (trilha de auditoria)</h3>
 {rej_tbl}
 
@@ -804,14 +845,14 @@ pandêmicas são 2 de 6 e o erro residual domina. Conclusão: as bases do perío
 <h3>6.5 Novos métodos a explorar</h3>
 {new_cards}
 
-<div class="box ok"><b>Conclusão geral:</b> o sistema é um <b>nowcast honesto de duas semanas</b>, com
-acurácia modesta mas consistente sobre a persistência (6–13%), intervalos calibrados (~80%) e respostas
-fisicamente coerentes. A fronteira atual não é de modelagem: é de <b>dado de vigilância viral</b>.
-Enquanto ele não chega, o produto defensável é a previsão de curto prazo com incerteza explícita —
-nunca uma recomendação clínica ou operacional ao vivo.</div>
+<div class="box ok"><b>Conclusão geral:</b> o sistema é um <b>nowcast calibrado de duas semanas</b>.
+Em UTI, ele reproduz a âncora (ΔR² = 0,078) com intervalos quase nominais; em clínico e respiratório
+há habilidade real, ainda que modesta. A fronteira atual não é de modelagem: é de <b>dado de
+vigilância viral</b>. Enquanto ele não chega, o produto defensável é a incerteza explícita sobre o
+curto prazo — nunca uma recomendação clínica ou operacional ao vivo.</div>
 
 <p style="margin-top:14px;font-size:8pt;color:#5a6b7a">Reprodutibilidade: <code>uv run --no-sync python
-scripts/build_relatorio_tecnico.py</code> · dados em <code>reports/runs/v15_champion</code>,
+scripts/build_relatorio_tecnico.py</code> · dados em <code>reports/runs/v17_champion</code>,
 <code>reports/hygiene/rs_v3_2024.json</code> e
 <code>reports/runs/rs_v1_3_benchmark_2024/predictions.parquet</code>.</p>
 </div>
@@ -888,6 +929,7 @@ def main() -> int:
         "capacity": fig_capacity(),
         "hygiene": fig_hygiene(hygiene),
         "phase": fig_phase(summary),
+        "skill": fig_delta_skill(summary),
     }
 
     data = {

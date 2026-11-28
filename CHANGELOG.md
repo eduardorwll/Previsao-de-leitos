@@ -10,6 +10,8 @@ observados e preditos e emite relatório editorial. Notas completas em
 
 ### Changed
 - **Auditoria da âncora (F35) + instrumentação:** para UTI adulto, o modelo **não adiciona variância explicada** sobre `y_origin` (ΔR² = 0,00 pp), corrige a âncora em 5,4% e explica 3,7% da mudança semanal; é nowcast, não previsão. Clínico explica 13,4% do delta (ganho 7,4%) e respiratório 22,5% (ganho 12,9%). Resultado documentado com Diebold–Mariano e teste de horizonte. A régua passa a expor `delta_r2` e `sign_hit` por fold (`delta_r2_median`/`sign_hit_median` no sumário).
+- **Gate secundário delta_r2 (F35):** a catraca rejeita challenger que vence no MASE mas tem ΔR² < 0,20 e não supera o campeão; `summarize_eligibility` passa a expor `predictive_skill`. Testes cobrem bloqueio e promoção.
+- **Relatório Técnico v1.7.0:** relatório completo com suíte inteira (242 testes, 85%), Fig. 8 (nível vs. mudança), gate delta_r2 e números em pt-BR. Substitui o v1.6.0.
 - **Relatório Técnico v1.6.0:** reescrita completa do conteúdo (não só figuras) com o campeão `gbdt_agaci`, cobertura 0,814/0,828/0,809, diagnóstico pandêmico (1,83×; Spearman −0,035) e seção 6.4 do oráculo. 13 páginas reais; corrigido bug de duplicação de páginas no rodapé. Substitui v1.5.0/v1.5.1.
 - **Campeão passa a ser `gbdt_agaci`** (camada de intervalos adaptativa). O P50 é idêntico ao `gbdt_conformal` (mesmo `_gbdt_v1`), então o MASE não muda (0,9434 em UTI adulto); a cobertura mediana sobe de 0,768 para **0,814**, e nas folds pandêmicas de 0,599/0,626 para **0,793/0,803**. `gbdt_conformal` permanece como challenger.
 

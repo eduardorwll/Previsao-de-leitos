@@ -23,7 +23,7 @@ import numpy as np
 import polars as pl
 
 from previsao_leitos.audit.metrics import pinball_loss
-from previsao_leitos.audit.model_benchmark import run_benchmark
+from previsao_leitos.audit.model_benchmark import delta_skill, run_benchmark
 from previsao_leitos.demand.modeling import (
     CapacityBasis,
     CapacityFallback,
@@ -181,31 +181,6 @@ def _pinball_mean(eval_df: pl.DataFrame, preds: pl.DataFrame) -> float:
     )
 
 
-def _delta_skill(ranked: pl.DataFrame, preds: pl.DataFrame) -> tuple[float, float]:
-    """Habilidade sobre a mudança: R² do delta (vs. "não mudar") e acerto de sinal.
-
-    `delta_r2 = 1 - SSE(d_real - d_pred) / SSE(d_real)`, em que `d = valor - y_origin`.
-    O baseline de "não mudar" é exatamente a persistência; 0 significa nenhuma
-    habilidade em prever a mudança e 1, previsão perfeita.
-    """
-    if "y_origin" not in ranked.columns:
-        return float("nan"), float("nan")
-    y0 = ranked["y_origin"].to_numpy().astype(np.float64)
-    obs = ranked["target_y"].to_numpy().astype(np.float64)
-    pred = preds["pred_p50"].to_numpy().astype(np.float64)
-    d_real = obs - y0
-    d_pred = pred - y0
-    sst = float(np.sum(d_real**2))
-    delta_r2 = float("nan") if sst <= 0.0 else 1.0 - float(np.sum((d_real - d_pred) ** 2)) / sst
-    mask = np.abs(d_real) > 1e-9
-    sign_hit = (
-        float(np.mean(np.sign(d_pred[mask]) == np.sign(d_real[mask])))
-        if bool(mask.any())
-        else float("nan")
-    )
-    return delta_r2, sign_hit
-
-
 def evaluate_fold(
     splits: ModelingSplits,
     result: Any,
@@ -235,7 +210,11 @@ def evaluate_fold(
         peak_signed, peak_abs = _peak_errors(ranked, preds, entity_col="nome_regiao_saude")
         event_mae, event_share = _event_mae(ranked, preds, threshold=_EVENT_THRESHOLD)
         observed_mean = float(np.mean(ranked["target_y"].to_numpy()))
-        delta_r2, sign_hit = _delta_skill(ranked, preds)
+        delta_r2, sign_hit = delta_skill(
+            ranked["y_origin"].to_numpy(),
+            ranked["target_y"].to_numpy(),
+            preds["pred_p50"].to_numpy(),
+        )
         bias = float(np.mean(preds["pred_p50"].to_numpy() - ranked["target_y"].to_numpy()))
         rows.append(
             {
