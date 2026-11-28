@@ -242,3 +242,48 @@ def test_compile_scorecard_json_and_require_all_pass(tmp_path: Path) -> None:
 
     with pytest.raises(DataContractError, match="G8"):
         scorecard.require_all_pass()
+
+
+def test_g3_zero_capacity_is_rate_based_not_single_row() -> None:
+    """Uma lacuna pontual entre centenas de linhas não pode forçar FAIL eterno."""
+    n = 1000
+    df = pl.DataFrame(
+        {
+            "diarias_uti_sem": [100.0 * 7 * 0.8] * n,
+            "leitos_uti_sus": [100.0] * n,
+        }
+    ).with_columns(
+        pl.when(pl.int_range(pl.len()) == 0)
+        .then(pl.lit(0.0))
+        .otherwise(pl.col("leitos_uti_sus"))
+        .alias("leitos_uti_sus")
+    )
+    res = check_g3_census_capacity_conservation(
+        df,
+        occupied_col="diarias_uti_sem",
+        capacity_col="leitos_uti_sus",
+        days_per_period=7.0,
+    )
+    assert res.status == "WARN"
+    assert res.details["zero_capacity_with_positive_occupancy"] == 1
+    assert res.details["zero_capacity_rate_pct"] < 0.5
+
+
+def test_g3_systemic_zero_capacity_fails() -> None:
+    """Subcontagem sistêmica continua FAIL: a taxa passa do limite."""
+    n = 100
+    df = pl.DataFrame(
+        {
+            "diarias_uti_sem": [100.0 * 7 * 0.8] * n,
+            "leitos_uti_sus": [0.0 if i < 10 else 100.0 for i in range(n)],
+        }
+    )
+    res = check_g3_census_capacity_conservation(
+        df,
+        occupied_col="diarias_uti_sem",
+        capacity_col="leitos_uti_sus",
+        days_per_period=7.0,
+    )
+    assert res.status == "FAIL"
+    assert res.details["zero_capacity_with_positive_occupancy"] == 10
+    assert res.details["zero_capacity_rate_pct"] == 10.0

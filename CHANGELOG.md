@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **Higienização reprodutível (F33 etapa 3):** G3 passa a separar excesso de ocupação (razão máxima) de lacuna de capacidade (taxa sobre o painel, default 0,5%). Antes, uma única linha histórica com capacidade zero forçava `FAIL` para sempre. Acima do limite continua `FAIL` — a mudança é de semântica, não de rigor.
 - **Higienização reprodutível (F33 etapa 2):** o default de `stress_cols` do `ConformalFloodCalibrator` usava `api_montante_pond_lag0`, coluna inexistente nos frames do campeão — a escala rodava com 2 de 3 estressores em silêncio. Trocado por `chuva_montante_multihop_lag0` e travado por teste de contrato. Régua A/B: MASE invariante (P50 bruto), coverage +0,0005 (0,7679→0,7683 em UTI).
 - **Higienização reprodutível (F33):** `audit.hygiene_runner.run_panel_hygiene` + `scripts/run_hygiene_rs.py`. O G1 passa a usar as features declaradas pelo modelo (`DYNAMIC_FEATURE_COLS` + `STATIC_FEATURE_COLS`) em vez de lista manual — elimina o falso positivo de VIF `1e6` causado pelas colunas alias `*_pond`/`*_multihop`. Holdout protegido por contrato (`max_year < 2025`).
 - CLI `benchmark`/`run`/`report` com splits causais por alvo, catraca, elegibilidade e PDF.

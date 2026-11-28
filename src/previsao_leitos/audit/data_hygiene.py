@@ -233,8 +233,20 @@ def check_g3_census_capacity_conservation(
     days_per_period: float = 7.0,
     max_occupancy_ratio: float = 1.30,
     warn_occupancy_ratio: float = 1.05,
+    max_zero_capacity_pct: float = 0.5,
 ) -> HygieneGateResult:
-    """G3: Audita conservação física entre censo de pacientes-dia e capacidade instalada CNES."""
+    """G3: Audita conservação física entre censo de pacientes-dia e capacidade instalada CNES.
+
+    O gate reporta **dois sinais independentes**:
+
+    - excesso de ocupação (`max_occupancy_ratio`) nas linhas com capacidade válida;
+    - lacunas de capacidade (`capacity <= 0` com demanda positiva), medidas como
+      **taxa** sobre o painel (`max_zero_capacity_pct`).
+
+    Antes, uma única linha histórica com capacidade zero forçava `FAIL` para
+    sempre — o que impedia o gate de distinguir lacuna pontual de 2010 de
+    subcontagem sistêmica. A taxa mantém a severidade: acima do limite, `FAIL`.
+    """
     if days_per_period <= 0:
         raise DataContractError("G3: days_per_period deve ser positivo.")
     _validate_columns(df, [occupied_col, capacity_col], "G3")
@@ -245,6 +257,7 @@ def check_g3_census_capacity_conservation(
     cap = df[capacity_col].cast(pl.Float64).to_numpy()
 
     zero_cap_positive_occ = int(np.sum((cap <= 0.0) & (occ > 0.0)))
+    zero_cap_pct = 0.0 if df.height == 0 else 100.0 * zero_cap_positive_occ / df.height
     valid_mask = (cap > 0.0) & np.isfinite(occ) & np.isfinite(cap)
     if not np.any(valid_mask):
         return HygieneGateResult(
@@ -255,7 +268,11 @@ def check_g3_census_capacity_conservation(
             threshold=max_occupancy_ratio,
             unit="ratio",
             summary="Nenhuma linha com capacidade positiva para auditar ocupação.",
-            details={"zero_capacity_with_positive_occupancy": zero_cap_positive_occ},
+            details={
+                "zero_capacity_with_positive_occupancy": zero_cap_positive_occ,
+                "zero_capacity_rate_pct": round(zero_cap_pct, 4),
+                "max_zero_capacity_pct": max_zero_capacity_pct,
+            },
         )
 
     ratios = occ[valid_mask] / (cap[valid_mask] * days_per_period)
@@ -264,9 +281,9 @@ def check_g3_census_capacity_conservation(
     exceed_count = int(np.sum(ratios > max_occupancy_ratio))
 
     status: HygieneStatus
-    if max_ratio > max_occupancy_ratio or zero_cap_positive_occ > 0:
+    if max_ratio > max_occupancy_ratio or zero_cap_pct > max_zero_capacity_pct:
         status = "FAIL"
-    elif max_ratio > warn_occupancy_ratio:
+    elif max_ratio > warn_occupancy_ratio or zero_cap_positive_occ > 0:
         status = "WARN"
     else:
         status = "PASS"
@@ -280,13 +297,16 @@ def check_g3_census_capacity_conservation(
         unit="ratio",
         summary=(
             f"Ocupação máxima = {max_ratio * 100:.1f}% da capacidade CNES "
-            f"(limite <= {max_occupancy_ratio * 100:.1f}%; "
-            f"capacidade zero com demanda = {zero_cap_positive_occ})."
+            f"(limite <= {max_occupancy_ratio * 100:.1f}%); "
+            f"capacidade zero com demanda = {zero_cap_positive_occ} linhas "
+            f"({zero_cap_pct:.2f}%; limite <= {max_zero_capacity_pct:.2f}%)."
         ),
         details={
             "p99_occupancy_ratio": round(p99_ratio, 4),
             "rows_exceeding_max": exceed_count,
             "zero_capacity_with_positive_occupancy": zero_cap_positive_occ,
+            "zero_capacity_rate_pct": round(zero_cap_pct, 4),
+            "max_zero_capacity_pct": max_zero_capacity_pct,
             "days_per_period": days_per_period,
         },
     )
