@@ -81,7 +81,27 @@ no CNES. Nenhum é hospital-escola. Isso não é corrigível por troca de denomi
 4. **Critério de decisão proposto anteriormente** ("fechar >50% do déficit em
    ≥5 regiões"): **atendido por S1** (66% global; 23→17 regiões).
 
-## Recomendação
+## Experimento A/B (executado em 2026-11-28)
+
+Flag opt-in `--capacity-basis existing` (default `sus`), régua 6 folds, seed 42:
+
+| Alvo | MASE `sus` | MASE `existing` | Δ MASE | Coverage `sus` | Coverage `existing` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| UTI adulto | **0,9434** | 0,9487 | **+0,56%** | 0,7683 | 0,7737 |
+| UTI total | **0,9374** | 0,9481 | **+1,14%** | 0,7663 | 0,7651 |
+
+**Veredito: REJEITADO.** O MASE piora nos dois alvos, falhando o critério
+pré-registrado ("não piorar em nenhum alvo"). A cobertura de UTI adulto melhora
+(+0,0054), mas a régua prioriza acurácia pontual. Decisão registrada em
+[ADR-0009](../adr/0009-capacidade-permanece-sus.md); a flag permanece como
+candidato opt-in transparente.
+
+> **Defeito separado identificado:** o fallback de `attach_capacity` usa a média do
+> **alvo (demanda)** como capacidade quando ela é nula — iguala capacidade à demanda
+> e mascara déficits. Constante entre os braços deste A/B; candidato a experimento
+> próprio.
+
+## Recomendação original (histórico)
 
 **Não alterar o painel agora.** Trocar a definição de capacidade muda uma feature
 estática do campeão e a normalização dos calibradores (AgACI/SPCI), então é um
