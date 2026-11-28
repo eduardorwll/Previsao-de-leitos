@@ -77,7 +77,14 @@ def test_stacked_delta_chooses_weight_on_calibration_and_stays_ordered() -> None
     from previsao_leitos.demand.models import StackedDeltaForecaster
 
     df = _frame(500)
-    feature_cols = ("y_origin", "y_roll4", "y_roll12", "y_dev_roll12", "chuva_sem_mm", "api_max_sem")
+    feature_cols = (
+        "y_origin",
+        "y_roll4",
+        "y_roll12",
+        "y_dev_roll12",
+        "chuva_sem_mm",
+        "api_max_sem",
+    )
     model = StackedDeltaForecaster(max_iter=40).fit(df, feature_cols)
     model.fit_calibration(train_df=df, cal_df=df)
     assert 0.0 <= model.weight <= 0.6
