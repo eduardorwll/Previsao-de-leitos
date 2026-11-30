@@ -200,12 +200,12 @@ def test_counterfactual_synthetic_control_placebo_and_decomposition_and_report(
     )
     assert decomp.height == 5  # climatologia + 4 blocos de intervenção
 
-    # Bloqueio do holdout 2025 no gerador de relatório
-    with pytest.raises(LeakageViolationError, match="2025"):
+    # Bloqueio do holdout 2026 no gerador de relatório
+    with pytest.raises(LeakageViolationError, match="2026"):
         build_verification_report(
             output_dir=tmp_path / "blocked",
             run_id="test_blocked",
-            eval_year=2025,
+            eval_year=2026,
             target_label="Diárias UTI Adulto",
             benchmark_table=pl.DataFrame({"modelo": ["GBDT"], "mae": [10.0]}),
             counterfactual_report=cf_report,

@@ -21,7 +21,7 @@ from previsao_leitos.ingestion import fetch_noaa_enso_monthly
 
 DATA_RAW = Path("data/raw")
 DATA_PROCESSED = Path("data/processed")
-_HOLDOUT_YEAR = 2025  # default; pode ser 2026 via --holdout-year (transição F46)
+_HOLDOUT_YEAR = 2026  # 2025 é avaliação; 2026 é o holdout (ADR-0011)
 
 _REQUIRED_PANEL_COLS = (
     "nome_regiao_saude",
@@ -46,7 +46,7 @@ def build_modeling_panel(
     panel_path: Path,
     oof_path: Path,
     enso_cache_dir: Path = DATA_RAW / "wave2a",
-    max_year: int = 2024,
+    max_year: int = 2025,
     holdout_year: int = _HOLDOUT_YEAR,
 ) -> pl.DataFrame:
     """Combina painel v3, OOF hidrológico e ENSO sem jamais carregar o holdout."""
@@ -100,7 +100,7 @@ def build_modeling_panel(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Monta o painel de modelagem do RS (<= 2024).")
+    parser = argparse.ArgumentParser(description="Monta o painel de modelagem do RS (<= 2025).")
     parser.add_argument(
         "--panel-path", default=str(DATA_PROCESSED / "rs_painel_semanal_regioes_v3.parquet")
     )
@@ -110,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out", default=str(DATA_PROCESSED / "rs_modeling_panel_v3.parquet")
     )
-    parser.add_argument("--max-year", type=int, default=2024)
+    parser.add_argument("--max-year", type=int, default=2025)
     parser.add_argument(
         "--holdout-year",
         type=int,

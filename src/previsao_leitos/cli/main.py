@@ -101,7 +101,7 @@ def _cmd_doctor() -> int:
 
 
 def _cmd_verify_rs(args: argparse.Namespace) -> int:
-    policy = SplitPolicy(train_end_year=2022, cal_year=2023, dev_audit_year=2024, holdout_year=2025)
+    policy = SplitPolicy(train_end_year=2022, cal_year=2023, dev_audit_year=2024, holdout_year=2026)
     eval_year = int(args.eval_year)
     allow_holdout = bool(args.allow_holdout)
     run_id = str(args.run_id or f"rs_{eval_year}_{args.target}")
@@ -632,7 +632,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
         "candidates_ok": int(metrics_all.filter(pl.col("status") == "ok").height),
         "candidates_total": metrics_all.height,
         "notes": notes,
-        "holdout_policy": "anos >= 2025 bloqueados; generalização avaliada apenas no M2",
+        "holdout_policy": "anos >= 2026 bloqueados; 2025 é avaliação",
         "disclaimer": "Not for patient care or live clinical use",
     }
     (run_dir / "run_manifest.json").write_text(
@@ -793,7 +793,7 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
             "observed_pct": g4.observed_value,
         },
         "g4_alert": g4.status == "FAIL",
-        "holdout_policy": "folds <= 2024; 2025/2026 reservados ao M2",
+        "holdout_policy": "folds <= 2025; 2026 reservado ao M2",
         "disclaimer": "Not for patient care or live clinical use",
     }
     (run_dir / "run_manifest.json").write_text(
@@ -930,7 +930,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Roda a régua de origem móvel (múltiplos folds) e emite o diagnóstico.",
     )
     p_bt.add_argument("--target", type=str, default="uti_adulto")
-    p_bt.add_argument("--folds", type=str, default="2019-2024")
+    p_bt.add_argument("--folds", type=str, default="2019-2025")
     p_bt.add_argument("--models", type=str, default="all")
     p_bt.add_argument(
         "--exclude",

@@ -297,8 +297,10 @@ def run_rolling_backtest(
     run_id: str = "backtest",
 ) -> BacktestResult:
     """Roda o benchmark em cada fold e consolida a régua."""
-    if any(year >= 2025 for year in eval_years) and not allow_holdout:
-        raise DataContractError("Backtest não pode incluir anos >= 2025 (holdout do M2).")
+    if any(year >= SplitPolicy().holdout_year for year in eval_years) and not allow_holdout:
+        raise DataContractError(
+            f"Backtest não pode incluir anos >= {SplitPolicy().holdout_year} (holdout)."
+        )
 
     fold_frames: list[pl.DataFrame] = []
     prediction_frames: list[pl.DataFrame] = []
@@ -312,7 +314,7 @@ def run_rolling_backtest(
             train_end_year=year - 2,
             cal_year=year - 1,
             dev_audit_year=year,
-            holdout_year=2025,
+            holdout_year=SplitPolicy().holdout_year,
         )
         splits = make_modeling_splits(
             panel_year,

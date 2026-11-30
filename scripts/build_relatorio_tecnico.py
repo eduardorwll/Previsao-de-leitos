@@ -30,10 +30,10 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs/RELEASES/v1.8.0-relatorio-tecnico"
+OUT = ROOT / "docs/RELEASES/v1.9.0-relatorio-tecnico"
 HTML_OUT = ROOT / "reports/relatorios"
 FIG = OUT / "figures"
-VERSION = "v1.8.0"
+VERSION = "v1.9.0"
 TODAY = date(2026, 11, 28).isoformat()
 
 PALETTE = {
@@ -789,7 +789,8 @@ apenas G3 reflete um problema de dado.</figcaption></figure>
 persistência: antecipar o pico exige informação que o painel atual não contém.</figcaption></figure>
 
 <h3>4.3 Avaliação 2025 (provisória)</h3>
-<p>Com o OOF hidrológico regenerado para 2025, o ano foi avaliado (treino ≤2023,
+<p>Com o default promovido (ADR-0011), <b>2025 é o ano de avaliação</b> e <b>2026 o holdout</b>.
+O OOF hidrológico foi regenerado para 2025 e o ano foi avaliado (treino ≤2023,
 calibração 2024). Como o SIH de 2025 está <b>censurado à direita</b> (G4 = 37,9%),
 a avaliação oficial usa <b>semana ≤ 44</b>.</p>
 {table(["Alvo", "MASE", "Cobertura", "ΔR²", "Sinal", "Fase (sem.)"], [

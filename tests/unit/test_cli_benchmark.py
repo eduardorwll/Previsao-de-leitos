@@ -90,7 +90,7 @@ def test_benchmark_command_writes_artifacts(tmp_path: Path) -> None:
     ):
         assert (run_dir / name).exists(), name
     manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
-    assert manifest["holdout_policy"].startswith("anos >= 2025")
+    assert manifest["holdout_policy"].startswith("anos >= 2026")
     assert manifest["candidates_ok"] >= 1
     assert "panel_sha256" in manifest
 
@@ -113,7 +113,7 @@ def test_benchmark_blocks_holdout_year(tmp_path: Path) -> None:
             "--models",
             "persistencia",
             "--eval-year",
-            "2025",
+            "2026",
             "--no-report",
         ]
     )

@@ -19,7 +19,7 @@ class SplitPolicy:
     train_end_year: int = 2022
     cal_year: int = 2023
     dev_audit_year: int = 2024
-    holdout_year: int = 2025
+    holdout_year: int = 2026
 
 
 @dataclass(frozen=True)

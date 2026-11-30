@@ -58,8 +58,8 @@ def test_cli_doctor_succeeds_and_verify_rs_blocks_2025_holdout(
     record = json.loads(captured.out.strip().splitlines()[-1])
     assert record["event"] == "doctor_complete"
 
-    # Tentar rodar verify-rs em 2025 sem --allow-holdout deve retornar erro (código != 0)
-    blocked_code = cli_main(["verify-rs", "--eval-year", "2025"])
+    # Tentar rodar verify-rs em 2026 sem --allow-holdout deve retornar erro (código != 0)
+    blocked_code = cli_main(["verify-rs", "--eval-year", "2026"])
     assert blocked_code == 2
     err_out = capsys.readouterr().err
-    assert "2025" in err_out
+    assert "2026" in err_out

@@ -57,6 +57,11 @@ observados e preditos e emite relatório editorial. Notas completas em
 - Rotas e parâmetros do cliente ANA HidroWeb (`OAUth/v1`, `CodigoDaEstacao`, `TipoFiltroData`,
   `RangeIntervaloDeBusca`).
 
+## [v1.9.0] — 2026-11-30
+
+### Changed
+- **Default promovido (ADR-0011):** 2025 é avaliação e 2026 é holdout; painel default inclui 2025; OOF F03 regenerado. Avaliação 2025 truncada (`--eval-max-week 44`) publicada como provisória (G4 37,9%). Relatório v1.9.0 (14 páginas).
+
 ## [Unreleased]
 
 ### Added
