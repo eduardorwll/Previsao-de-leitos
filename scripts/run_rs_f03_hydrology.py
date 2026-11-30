@@ -91,6 +91,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--preload-vram", action="store_true", help="Pré-carrega dataset em VRAM.")
     parser.add_argument("--run-oof", action="store_true", help="Gera e salva OOF 13x3 em Parquet.")
+    parser.add_argument("--max-year", type=int, default=2024)
+    parser.add_argument("--train-end-year", type=int, default=2022)
+    parser.add_argument("--cal-year", type=int, default=2023)
     parser.add_argument(
         "--seeds",
         type=str,
@@ -113,12 +116,12 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     panel_path = V3_PANEL_PATH if V3_PANEL_PATH.exists() else V2_PANEL_PATH
-    panel = pl.read_parquet(panel_path).filter(pl.col("ano_epi") <= 2024)
+    panel = pl.read_parquet(panel_path).filter(pl.col("ano_epi") <= args.max_year)
 
     # Ingestão ao vivo Onda 2A (NOAA ONI/MEI + metadados Zenodo IPH-UFRGS com cache SHA-256)
     wave2a_dir = Path("data/raw/wave2a")
     noaa_monthly, noaa_manifests = fetch_noaa_enso_monthly(
-        cache_dir=wave2a_dir, include_mei_v2=True, max_year=2024
+        cache_dir=wave2a_dir, include_mei_v2=True, max_year=args.max_year
     )
     print(
         f"[Onda 2A] NOAA ENSO carregado: {noaa_monthly.height} meses "
@@ -144,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
 
-    train_raw = panel.filter(pl.col("ano_epi") <= 2022)
+    train_raw = panel.filter(pl.col("ano_epi") <= args.train_end_year)
     ctx_stats = train_raw.group_by("nome_regiao_saude").agg(
         pl.col("chuva_sem_mm").mean().alias("ctx_rain_mean"),
         pl.col("chuva_sem_mm").std().fill_null(1.0).alias("ctx_rain_std"),
@@ -169,7 +172,9 @@ def main(argv: list[str] | None = None) -> int:
         ).alias("_hydro_sev_t")
     )
     sev_p90_train = float(
-        panel.filter(pl.col("ano_epi") <= 2022).select(pl.col("_hydro_sev_t").quantile(0.90)).item()
+        panel.filter(pl.col("ano_epi") <= args.train_end_year)
+        .select(pl.col("_hydro_sev_t").quantile(0.90))
+        .item()
     )
     panel = panel.with_columns(
         pl.col("_hydro_sev_t").shift(-2).over("nome_regiao_saude").alias("y_sev_t2"),
@@ -190,8 +195,8 @@ def main(argv: list[str] | None = None) -> int:
             mono_neg_cols=MONO_NEG_COLS,
             event_col="y_event_t2",
             severity_col="y_sev_t2",
-            train_end_year=2022,
-            cal_year=2023,
+            train_end_year=args.train_end_year,
+            cal_year=args.cal_year,
             seq_len=8,
             max_epochs=args.epochs,
             batch_size=args.batch_size,

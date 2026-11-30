@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **OOF F03 para 2025 regenerado:** script parametrizado; 14 folds, 0% violação; painel 2025 com features completas. Avaliação fiel: UTI MASE 0,982 / ΔR² 0,019; com a cauda censurada (G4 37,9%) excluída, MASE 0,965 / ΔR² 0,078. 2025 é provisório até o SIH fechar.
 - **Transição para 2025 (ADR-0011):** builder aceita `--max-year 2025 --holdout-year 2026`; painel 2025 gerado (25.020 linhas). Avaliação-ponte 2025 (sem OOF F03): MASE 0,983/0,954/0,854, ΔR² UTI 0,011 — não promovível. Pré-requisito: regenerar o OOF hidrológico para 2025.
 - **A16 SINAN bloqueado no ambiente:** FTP DATASUS sem resposta e TABNET não aceita consulta programática.
 - **A17 e-SUS SG encerrado (F45):** os objetos SGL do catálogo retornam 403 e a API exige autenticação; além disso, o sistema só existe desde mar/2020, sem histórico para treinar as folds 2020/21. Critério novo: a feature precisa de histórico anterior às folds de avaliação.

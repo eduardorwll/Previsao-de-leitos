@@ -44,3 +44,39 @@ censura do SIH no fim de 2025. **Não usar para promoção.**
 - Painel 2025 gerado (não promovido a default).
 - ADR-0011 registra a decisão.
 - A16 adiado por bloqueio de acesso.
+
+## 6. OOF F03 regenerado (concluído)
+
+- `run_rs_f03_hydrology.py` parametrizado (`--max-year`, `--train-end-year`, `--cal-year`).
+- OOF 2025 gerado em **2m36** (ROCm, 14 folds, 0% violação de monotonicidade):
+  `data/processed/rs_f03_hydro_oof_v3_2025.parquet` (24.960 linhas, 1.500 em 2025).
+- Painel 2025 reconstruído com o OOF completo (0 nulos nas features F03).
+
+## 7. Avaliação fiel 2025 (OOF completo)
+
+| Alvo | MASE | Cobertura | ΔR² | Fase |
+| :--- | ---: | ---: | ---: | ---: |
+| UTI adulto | 0,982 | 0,795 | 0,019 | 12,1 sem. |
+| Clínico | 0,955 | 0,777 | 0,123 | 6,7 sem. |
+| Respiratório | 0,854 | 0,814 | 0,244 | 7,3 sem. |
+
+## 8. Censura de 2025 (G4 FAIL)
+
+- G4 = **37,9%** de queda nas últimas 4 semanas (limite 25%) → **ano não fechado**.
+- Sensibilidade excluindo a cauda (semanas ≤44):
+
+| Alvo | MASE | ΔR² | Fase |
+| :--- | ---: | ---: | ---: |
+| UTI adulto | **0,965** | **0,078** | 11,9 sem. |
+| Clínico | 0,983 | −0,012 | 6,7 sem. |
+| Respiratório | 0,850 | 0,233 | 6,8 sem. |
+
+**Leitura:** a cauda censurada degradava a UTI; sem ela, o ΔR² volta ao padrão (~0,078,
+nowcast). A fase alta é ruído de fold única e não deve ser interpretada como regressão.
+
+## 9. Estado da transição
+
+- **Técnico:** completo (OOF + painel + avaliação).
+- **Provisório:** 2025 deve ser avaliado sem as ~8 últimas semanas até o SIH fechar.
+- **Default:** mantido em 2025 (holdout) por segurança; promoção a 2026 ocorre após a
+  atualização dos testes e a confirmação da maturidade dos dados.
