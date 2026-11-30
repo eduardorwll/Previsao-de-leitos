@@ -461,6 +461,8 @@ def _run_targets_parallel(
             ]
             if args.allow_holdout:
                 command.append("--allow-holdout")
+            if getattr(args, "eval_max_week", None) is not None:
+                command.extend(["--eval-max-week", str(args.eval_max_week)])
             process = subprocess.Popen(  # noqa: S603 - comando montado internamente
                 command,
                 env=env,
@@ -563,6 +565,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
                     target=spec.key,
                     eval_year=args.eval_year,
                     allow_holdout=args.allow_holdout,
+                    eval_max_week=getattr(args, "eval_max_week", None),
                 )
             except DataContractError as exc:
                 print(f"[erro] {spec.key}: {exc}")
@@ -763,15 +766,18 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
         folds_all.filter(pl.col("status") == "ok")
         .select(
             [
+                "target",
                 "eval_year",
                 "candidate",
                 "mase_pooled",
                 "coverage_p10_p90",
                 "delta_r2",
                 "peak_abs_weeks",
+                "xcorr_lag",
+                "event_mae",
             ]
         )
-        .sort(["eval_year", "mase_pooled"])
+        .sort(["target", "eval_year", "mase_pooled"])
     )
     per_year.write_csv(run_dir / "backtest_per_year.csv")
 
@@ -935,6 +941,12 @@ def build_parser() -> argparse.ArgumentParser:
             action="store_true",
             default=False,
             help="Inclui internações por causa (com defasagens) como features.",
+        )
+        p_bench.add_argument(
+            "--eval-max-week",
+            type=int,
+            default=None,
+            help="Trunca a avaliação de 2025 na semana N (obrigatório <= 44 enquanto G4 > 10%%).",
         )
         p_bench.add_argument("--no-report", action="store_true", default=False)
         p_bench.add_argument("--no-mirror-downloads", action="store_true", default=False)

@@ -343,6 +343,7 @@ class RegimeStackedAgaciForecaster:
         self._agaci = AgACIConformalCalibrator(base_model=self._anchored)
         self._w: float = 0.0
         self._q: float = 0.7
+        self._thr: float = float("inf")
 
     @property
     def model_name(self) -> str:
@@ -355,6 +356,10 @@ class RegimeStackedAgaciForecaster:
     @property
     def vol_quantile(self) -> float:
         return self._q
+
+    @property
+    def vol_threshold(self) -> float:
+        return self._thr
 
     def fit(
         self, train_df: pl.DataFrame, feature_cols: Sequence[str]
@@ -371,22 +376,22 @@ class RegimeStackedAgaciForecaster:
         qd = self._delta.predict_quantiles(cal_df)["pred_p50"].to_numpy().astype(np.float64)
         y = cal_df[target_col].to_numpy().astype(np.float64)
         vol = _rolling_volatility(cal_df, window=self._win)["_vol"].to_numpy().astype(np.float64)
-        best = (float("inf"), 0.0, 0.7)
+        finite_vol = vol[np.isfinite(vol)]
+        best = (float("inf"), 0.0, 0.7, float("inf"))
         for w in self._weights:
             for q in self._vol_qs:
-                thr = float(np.nanquantile(vol, q))
-                gate = np.where(vol > thr, w, 0.0)
+                thr = float(np.quantile(finite_vol, q)) if finite_vol.size > 0 else float("inf")
+                gate = np.where(np.isfinite(vol) & (vol > thr), w, 0.0)
                 mae = float(np.mean(np.abs(y - ((1.0 - gate) * qc + gate * qd))))
                 if mae < best[0]:
-                    best = (mae, w, q)
-        self._w, self._q = best[1], best[2]
+                    best = (mae, w, q, thr)
+        self._w, self._q, self._thr = best[1], best[2], best[3]
         return self
 
     def _blend_p50(self, df: pl.DataFrame, base_p50: np.ndarray) -> np.ndarray:
         d50 = self._delta.predict_quantiles(df)["pred_p50"].to_numpy().astype(np.float64)
         vol = _rolling_volatility(df, window=self._win)["_vol"].to_numpy().astype(np.float64)
-        thr = float(np.nanquantile(vol, self._q))
-        gate = np.where(vol > thr, self._w, 0.0)
+        gate = np.where(np.isfinite(vol) & (vol > self._thr), self._w, 0.0)
         return np.asarray((1.0 - gate) * base_p50 + gate * d50, dtype=np.float64)
 
     def predict_quantiles_online(

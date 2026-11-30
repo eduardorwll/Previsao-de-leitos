@@ -108,15 +108,27 @@ def test_baseline_predicts_ordered_quantiles_anchored_on_origin() -> None:
     assert np.all(p10 >= 0.0)
     origin = splits.eval_df["y_origin"].to_numpy()
     p50 = preds["pred_p50"].to_numpy()
-    shift = p50 - origin
-    # A persistência é a âncora mais o quantil mediano dos resíduos de treino (constante).
-    assert np.allclose(shift, shift[0], atol=1e-9)
+    # A persistência em P50 é exatamente a âncora pura (y_origin), sem deslocamento residual.
+    assert np.allclose(p50, np.maximum(origin, 0.0), atol=1e-9)
 
 
 def test_splits_block_holdout_year() -> None:
-    panel = _synthetic_panel()
-    with pytest.raises(DataContractError):
+    panel = _synthetic_panel(years=(2020, 2021, 2022, 2023, 2024, 2025, 2026))
+    with pytest.raises(DataContractError, match="holdout"):
+        make_modeling_splits(panel, target="uti_adulto", eval_year=2026)
+
+    # 2025 exige truncamento obrigatório <= 44 enquanto G4 > 10% (ADR-0011 Emenda Opção A).
+    with pytest.raises(DataContractError, match="44"):
         make_modeling_splits(panel, target="uti_adulto", eval_year=2025)
+    with pytest.raises(DataContractError, match="44"):
+        make_modeling_splits(panel, target="uti_adulto", eval_year=2025, eval_max_week=48)
+
+    splits_25 = make_modeling_splits(panel, target="uti_adulto", eval_year=2025, eval_max_week=44)
+    assert splits_25.eval_df.height > 0
+    assert splits_25.eval_df["target_ano_epi"].max() == 2025
+    assert splits_25.eval_df["target_semana_epi"].max() <= 44
+    assert splits_25.cal_df["target_ano_epi"].max() == 2024
+    assert 2023 in splits_25.train_df["target_ano_epi"].unique().to_list()
 
 
 def test_splits_join_origin_metadata_for_conformal_grouping() -> None:
@@ -294,14 +306,37 @@ def test_rolling_backtest_ranks_by_fold_median() -> None:
 def test_rolling_backtest_blocks_holdout_years() -> None:
     from previsao_leitos.audit.backtest import run_rolling_backtest
 
-    with pytest.raises(DataContractError):
+    panel = _synthetic_panel(years=(2020, 2021, 2022, 2023, 2024, 2025, 2026))
+    with pytest.raises(DataContractError, match="holdout"):
         run_rolling_backtest(
-            _synthetic_panel(),
+            panel,
+            target="uti_adulto",
+            eval_years=(2026,),
+            candidates="persistencia",
+            n_boot=5,
+        )
+    with pytest.raises(DataContractError, match="44"):
+        run_rolling_backtest(
+            panel,
             target="uti_adulto",
             eval_years=(2025,),
             candidates="persistencia",
             n_boot=5,
         )
+
+    res_25 = run_rolling_backtest(
+        panel,
+        target="uti_adulto",
+        eval_years=(2024, 2025),
+        candidates="persistencia",
+        eval_max_week=44,
+        n_boot=5,
+    )
+    p24 = res_25.predictions.filter(pl.col("eval_year") == 2024)
+    p25 = res_25.predictions.filter(pl.col("eval_year") == 2025)
+    assert p24["target_week"].max() == 52
+    assert p25["target_week"].max() <= 44
+    assert {"mase_pooled", "xcorr_lag", "event_mae"}.issubset(set(res_25.summary.columns))
 
 
 def test_local_level_stage1_improves_over_harmonics_only() -> None:

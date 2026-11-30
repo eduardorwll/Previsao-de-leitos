@@ -68,7 +68,7 @@ def evaluate_probabilistic_predictions(
     preds_df: pl.DataFrame,
     *,
     model_name: str,
-    block_col: str = "nome_regiao_saude",
+    block_col: str = "bacia_id",
     n_boot: int = 200,
     seed: int = 42,
 ) -> dict[str, object]:
@@ -84,7 +84,7 @@ def evaluate_probabilistic_predictions(
     mae_pers = float(np.mean(np.abs(y_true - y_pers)))
     mase_pers = mae_mod / mae_pers if mae_pers > 1e-12 else float("inf")
 
-    scored = eval_df.select([block_col, "target_y", "y_origin", "y_seasonal_naive"]).with_columns(
+    scored = eval_df.select(["target_y", "y_origin", "y_seasonal_naive"]).with_columns(
         pl.Series("pred_p10", p10),
         pl.Series("pred_p50", p50),
         pl.Series("pred_p90", p90),
@@ -101,19 +101,22 @@ def evaluate_probabilistic_predictions(
         mae_seas = float("nan")
         mase_seas = float("nan")
 
-    ci_mase = block_bootstrap_ci(
-        scored,
-        block_col=block_col,
-        metric_fn=lambda d: (
-            float(d.select((pl.col("target_y") - pl.col("pred_p50")).abs().mean()).item())
-            / max(
-                float(d.select((pl.col("target_y") - pl.col("y_origin")).abs().mean()).item()),
-                1e-12,
-            )
-        ),
-        n_boot=n_boot,
-        seed=seed,
+    effective_block = (
+        block_col
+        if block_col in eval_df.columns
+        else ("nome_regiao_saude" if "nome_regiao_saude" in eval_df.columns else "")
     )
+    if effective_block:
+        clusters = eval_df[effective_block].cast(pl.String).fill_null("unknown").to_list()
+        ci_mase = basin_cluster_bootstrap_ci(
+            np.abs(y_true - p50),
+            clusters,
+            denom_values=np.abs(y_true - y_pers),
+            n_boot=n_boot,
+            seed=seed,
+        )
+    else:
+        ci_mase = BootstrapCI(point=mase_pers, low=mase_pers, high=mase_pers)
 
     return {
         "modelo": model_name,
@@ -285,6 +288,7 @@ def basin_cluster_bootstrap_ci(
     values: np.ndarray,
     clusters: Sequence[str],
     *,
+    denom_values: np.ndarray | None = None,
     n_boot: int = 400,
     seed: int = 42,
 ) -> BootstrapCI:
@@ -292,6 +296,11 @@ def basin_cluster_bootstrap_ci(
     vals = np.asarray(values, dtype=np.float64)
     if vals.size == 0 or vals.size != len(clusters):
         raise DataContractError("values e clusters incompatíveis em basin_cluster_bootstrap_ci.")
+    denom: np.ndarray | None = None
+    if denom_values is not None:
+        denom = np.asarray(denom_values, dtype=np.float64)
+        if denom.shape != vals.shape:
+            raise DataContractError("denom_values incompatível em basin_cluster_bootstrap_ci.")
 
     unique_clusters = sorted(set(clusters))
     cluster_indices = [
@@ -299,7 +308,11 @@ def basin_cluster_bootstrap_ci(
         for cl in unique_clusters
     ]
     n_clusters = len(cluster_indices)
-    point = float(np.mean(vals))
+    point = (
+        float(np.mean(vals))
+        if denom is None
+        else float(np.mean(vals)) / max(float(np.mean(denom)), 1e-12)
+    )
     if n_clusters < 2:
         return BootstrapCI(point=point, low=point, high=point)
 
@@ -308,10 +321,88 @@ def basin_cluster_bootstrap_ci(
     for b in range(n_boot):
         sampled = rng.integers(0, n_clusters, size=n_clusters)
         idx = np.concatenate([cluster_indices[int(c)] for c in sampled])
-        boot_means[b] = float(np.mean(vals[idx]))
+        if denom is None:
+            boot_means[b] = float(np.mean(vals[idx]))
+        else:
+            boot_means[b] = float(np.mean(vals[idx])) / max(float(np.mean(denom[idx])), 1e-12)
 
     return BootstrapCI(
         point=point,
         low=float(np.quantile(boot_means, 0.025)),
         high=float(np.quantile(boot_means, 0.975)),
     )
+
+
+def compute_xcorr_lag(
+    eval_df: pl.DataFrame,
+    p50: np.ndarray,
+    *,
+    entity_col: str = "nome_regiao_saude",
+    week_col: str = "target_semana_epi",
+    target_col: str = "target_y",
+    max_lag: int = 12,
+    min_overlap: int = 4,
+) -> float:
+    """Defasagem de fase (semanas) que maximiza a correlação cruzada obs vs. pred.
+
+    Sinal alinhado a `peak_signed_weeks = pred_week - obs_week`: se `pred(t) = obs(t - k)`
+    (previsão atrasada `k` semanas), `corr(obs[t], pred[t + k])` maximiza em `+k`.
+    """
+    if (
+        eval_df.height < min_overlap
+        or week_col not in eval_df.columns
+        or target_col not in eval_df.columns
+    ):
+        return float("nan")
+    has_entity = entity_col in eval_df.columns
+    cols = [pl.col(week_col), pl.col(target_col)]
+    if has_entity:
+        cols.insert(0, pl.col(entity_col))
+    frame = eval_df.select(cols).with_columns(
+        pl.Series("_p50", np.asarray(p50, dtype=np.float64))
+    )
+    if not has_entity:
+        frame = frame.with_columns(pl.lit("_global_").alias(entity_col))
+    frame = frame.sort([entity_col, week_col])
+
+    entity_lags: list[float] = []
+    for _, group in frame.group_by(entity_col, maintain_order=True):
+        obs_by_w: dict[int, float] = {}
+        pred_by_w: dict[int, float] = {}
+        for wk, ov, pv in zip(
+            group[week_col].to_list(),
+            group[target_col].to_list(),
+            group["_p50"].to_list(),
+            strict=True,
+        ):
+            if wk is None or ov is None or pv is None:
+                continue
+            ov_f, pv_f = float(ov), float(pv)
+            if np.isfinite(ov_f) and np.isfinite(pv_f):
+                obs_by_w[int(wk)] = ov_f
+                pred_by_w[int(wk)] = pv_f
+        if len(obs_by_w) < min_overlap:
+            continue
+        best_lag: int | None = None
+        best_corr = -float("inf")
+        effective_max = min(max_lag, len(obs_by_w) - min_overlap)
+        for lag in range(-effective_max, effective_max + 1):
+            weeks = [w for w in obs_by_w if (w + lag) in pred_by_w]
+            if len(weeks) < min_overlap:
+                continue
+            x = np.array([obs_by_w[w] for w in weeks], dtype=np.float64)
+            y = np.array([pred_by_w[w + lag] for w in weeks], dtype=np.float64)
+            sx = float(np.std(x))
+            sy = float(np.std(y))
+            if sx <= 1e-9 or sy <= 1e-9:
+                continue
+            corr = float(np.mean(((x - np.mean(x)) / sx) * ((y - np.mean(y)) / sy)))
+            if corr > best_corr + 1e-12 or (
+                abs(corr - best_corr) <= 1e-12
+                and (best_lag is None or abs(lag) < abs(best_lag))
+            ):
+                best_corr = corr
+                best_lag = lag
+        if best_lag is not None:
+            entity_lags.append(float(best_lag))
+    return float(np.mean(entity_lags)) if entity_lags else float("nan")

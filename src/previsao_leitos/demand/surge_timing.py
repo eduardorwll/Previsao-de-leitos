@@ -27,26 +27,28 @@ DEFAULT_FEATURES: tuple[str, ...] = (
 
 def _weeks_to_peak(df: pl.DataFrame, target_col: str, entity_col: str) -> pl.DataFrame:
     """Rótulo causal: semanas até o máximo das próximas `HORIZON` semanas (suavizado)."""
+    if df.is_empty():
+        return df.with_columns(pl.lit(None, dtype=pl.Float64).alias("weeks_to_peak"))
     smoothed = (
         df.sort([entity_col, "ano_epi", "semana_epi"])
         .with_columns(
             pl.col(target_col)
             .rolling_mean(window_size=4, min_samples=1)
-            .over(entity_col)
             .shift(-2)
+            .over(entity_col)
             .alias("_smooth")
         )
     )
     frames = []
-    for entity in smoothed[entity_col].unique().to_list():
+    for entity in sorted(smoothed[entity_col].unique().to_list()):
         d = smoothed.filter(pl.col(entity_col) == entity).sort(["ano_epi", "semana_epi"])
         s = d["_smooth"].to_numpy().astype(np.float64)
         w2p = np.full(len(s), np.nan)
         for i in range(len(s)):
             seg = s[i + 1 : i + 1 + HORIZON]
-            if len(seg) == 0:
+            if len(seg) == 0 or not np.any(np.isfinite(seg)):
                 continue
-            w2p[i] = float(np.argmax(seg) + 1)
+            w2p[i] = float(np.nanargmax(seg) + 1)
         frames.append(d.with_columns(pl.Series("weeks_to_peak", w2p)))
     return pl.concat(frames).drop("_smooth")
 
@@ -117,11 +119,12 @@ def summarize_surge_timing(pred_df: pl.DataFrame) -> dict[str, float]:
     pred = pred_df["weeks_to_peak_pred"].to_numpy().astype(np.float64)
     flag = pred_df["surge_flag"].to_numpy().astype(bool)
     valid = np.isfinite(actual)
-    mae = float(np.mean(np.abs(actual[valid] - pred[valid])))
-    true_flag = actual <= FLAG_WINDOW
-    tp = int(np.sum(flag & true_flag))
-    fp = int(np.sum(flag & ~true_flag))
-    fn = int(np.sum(~flag & true_flag))
+    mae = float(np.mean(np.abs(actual[valid] - pred[valid]))) if np.any(valid) else float("nan")
+    true_flag = np.zeros_like(actual, dtype=bool)
+    true_flag[valid] = actual[valid] <= FLAG_WINDOW
+    tp = int(np.sum(flag[valid] & true_flag[valid]))
+    fp = int(np.sum(flag[valid] & ~true_flag[valid]))
+    fn = int(np.sum(~flag[valid] & true_flag[valid]))
     recall = tp / max(tp + fn, 1)
     precision = tp / max(tp + fp, 1)
     return {

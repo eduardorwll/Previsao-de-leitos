@@ -10,8 +10,9 @@ Fronteira obrigatória: Not for patient care or live clinical use.
 from __future__ import annotations
 
 import importlib.util
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from previsao_leitos.demand.baselines import (
     PersistenceForecaster,
@@ -44,6 +45,12 @@ _GBDT_MONO_POS: tuple[str, ...] = (
 )
 
 
+class CandidateFactory(Protocol):
+    """Fábrica determinística de modelos parametrizada por `seed`."""
+
+    def __call__(self, *, seed: int = 42) -> DemandForecaster: ...
+
+
 @dataclass(frozen=True)
 class CandidateSpec:
     """Metadados auditáveis de um candidato do benchmark."""
@@ -51,7 +58,7 @@ class CandidateSpec:
     name: str
     family: str
     fit_mode: str
-    factory: Callable[[], DemandForecaster]
+    factory: CandidateFactory
     requires: tuple[str, ...] = ()
     is_champion: bool = False
     online: bool = False
@@ -62,107 +69,131 @@ class CandidateSpec:
         return all(importlib.util.find_spec(mod) is not None for mod in self.requires)
 
 
-def _two_stage() -> OrthogonalTwoStageOccupancyForecaster:
+def _persistence(*, seed: int = 42) -> PersistenceForecaster:
+    del seed
+    return PersistenceForecaster()
+
+
+def _seasonal_naive(*, seed: int = 42) -> SeasonalNaiveForecaster:
+    del seed
+    return SeasonalNaiveForecaster()
+
+
+def _negbin_hurdle(*, seed: int = 42) -> NegativeBinomialHurdleForecaster:
+    del seed
+    return NegativeBinomialHurdleForecaster()
+
+
+def _neural_quantile(*, seed: int = 42) -> NeuralQuantileForecaster:
+    return NeuralQuantileForecaster(seed=seed)
+
+
+def _two_stage(*, seed: int = 42) -> OrthogonalTwoStageOccupancyForecaster:
     return OrthogonalTwoStageOccupancyForecaster(
         capacity_col="capacidade_sem",
         basal_cols=("target_week_sin", "target_week_cos"),
         min_samples_leaf=8,
-        random_state=42,
+        random_state=seed,
     )
 
 
-def _two_stage_local_level() -> OrthogonalTwoStageOccupancyForecaster:
+def _two_stage_local_level(*, seed: int = 42) -> OrthogonalTwoStageOccupancyForecaster:
     return OrthogonalTwoStageOccupancyForecaster(
         capacity_col="capacidade_sem",
         basal_cols=("target_week_sin", "target_week_cos"),
         min_samples_leaf=8,
-        random_state=42,
+        random_state=seed,
         use_local_level=True,
     )
 
 
-def _ridge_pooled() -> PooledRidgeDeltaForecaster:
+def _ridge_pooled(*, seed: int = 42) -> PooledRidgeDeltaForecaster:
+    del seed
     return PooledRidgeDeltaForecaster()
 
 
-def _ensemble_top3() -> DemandForecaster:
+def _ensemble_top3(*, seed: int = 42) -> DemandForecaster:
     from previsao_leitos.demand.ensemble import EnsembleForecaster
 
     return EnsembleForecaster(
         members=(
-            ("gbdt_v1", _gbdt_v1),
-            ("ridge_pooled", _ridge_pooled),
-            ("f041_local_level", _two_stage_local_level),
+            ("gbdt_v1", lambda: _gbdt_v1(seed=seed)),
+            ("ridge_pooled", lambda: _ridge_pooled(seed=seed)),
+            ("f041_local_level", lambda: _two_stage_local_level(seed=seed)),
         )
     )
 
 
-def _stacked_delta_agaci() -> RegimeStackedAgaciForecaster:
-    return RegimeStackedAgaciForecaster(max_iter=120, max_depth=5, random_state=42)
+def _stacked_delta_agaci(*, seed: int = 42) -> RegimeStackedAgaciForecaster:
+    return RegimeStackedAgaciForecaster(max_iter=120, max_depth=5, random_state=seed)
 
 
-def _stacked_delta() -> StackedDeltaForecaster:
-    return StackedDeltaForecaster(max_iter=120, max_depth=5, random_state=42)
+def _stacked_delta(*, seed: int = 42) -> StackedDeltaForecaster:
+    return StackedDeltaForecaster(max_iter=120, max_depth=5, random_state=seed)
 
 
-def _delta_first() -> ExogenousDeltaForecaster:
+def _delta_first(*, seed: int = 42) -> ExogenousDeltaForecaster:
     return ExogenousDeltaForecaster(
         monotone_positive_prefixes=_GBDT_MONO_POS,
         monotone_negative_prefixes=("frac_floresta",),
         max_iter=120,
         max_depth=5,
-        random_state=42,
+        random_state=seed,
     )
 
 
-def _gbdt_v1() -> QuantileGBDTForecaster:
+def _gbdt_v1(*, seed: int = 42) -> QuantileGBDTForecaster:
     return QuantileGBDTForecaster(
         monotone_positive_prefixes=_GBDT_MONO_POS,
         monotone_negative_prefixes=("frac_floresta",),
         max_iter=120,
         max_depth=5,
-        random_state=42,
+        random_state=seed,
     )
 
 
-def _mondrian() -> DemandForecaster:
+def _gbdt_conformal(*, seed: int = 42) -> ConformalFloodCalibrator:
+    return ConformalFloodCalibrator(base_model=_gbdt_v1(seed=seed))
+
+
+def _mondrian(*, seed: int = 42) -> DemandForecaster:
     from previsao_leitos.demand.extreme_uncertainty import MondrianEnsoConformalCalibrator
 
     return MondrianEnsoConformalCalibrator(
-        base_model=_two_stage_local_level(),
+        base_model=_two_stage_local_level(seed=seed),
         group_cols=("porte_regional", "enso_regime"),
         use_evt_p95=True,
     )
 
 
-def _agaci() -> DemandForecaster:
+def _agaci(*, seed: int = 42) -> DemandForecaster:
     from previsao_leitos.demand.adaptive_conformal import AgACIConformalCalibrator
 
-    return AgACIConformalCalibrator(base_model=_two_stage_local_level())
+    return AgACIConformalCalibrator(base_model=_two_stage_local_level(seed=seed))
 
 
-def _gbdt_agaci() -> DemandForecaster:
+def _gbdt_agaci(*, seed: int = 42) -> DemandForecaster:
     from previsao_leitos.demand.adaptive_conformal import AgACIConformalCalibrator
 
-    return AgACIConformalCalibrator(base_model=_gbdt_v1())
+    return AgACIConformalCalibrator(base_model=_gbdt_v1(seed=seed))
 
 
-def _gbdt_spci() -> DemandForecaster:
+def _gbdt_spci(*, seed: int = 42) -> DemandForecaster:
     from previsao_leitos.demand.adaptive_conformal import SPCIConformalCalibrator
 
-    return SPCIConformalCalibrator(base_model=_gbdt_v1())
+    return SPCIConformalCalibrator(base_model=_gbdt_v1(seed=seed), seed=seed)
 
 
-def _spci() -> DemandForecaster:
+def _spci(*, seed: int = 42) -> DemandForecaster:
     from previsao_leitos.demand.adaptive_conformal import SPCIConformalCalibrator
 
-    return SPCIConformalCalibrator(base_model=_two_stage_local_level())
+    return SPCIConformalCalibrator(base_model=_two_stage_local_level(seed=seed), seed=seed)
 
 
-def _hierarchical() -> DemandForecaster:
+def _hierarchical(*, seed: int = 42) -> DemandForecaster:
     from previsao_leitos.demand.hierarchical_forecaster import HierarchicalBayesForecaster
 
-    return HierarchicalBayesForecaster()
+    return HierarchicalBayesForecaster(seed=seed)
 
 
 _CANDIDATES: tuple[CandidateSpec, ...] = (
@@ -170,28 +201,28 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         name="persistencia",
         family="baseline",
         fit_mode="plain",
-        factory=PersistenceForecaster,
+        factory=_persistence,
         description="Repete a ocupação da semana de origem (t_0).",
     ),
     CandidateSpec(
         name="sazonal_ingenuo",
         family="baseline",
         fit_mode="plain",
-        factory=SeasonalNaiveForecaster,
+        factory=_seasonal_naive,
         description="Repete a mesma semana do ano anterior (lag 52).",
     ),
     CandidateSpec(
         name="ridge_pooled",
         family="linear",
         fit_mode="plain",
-        factory=PooledRidgeDeltaForecaster,
+        factory=_ridge_pooled,
         description="Ridge global sobre delta com quantis empíricos.",
     ),
     CandidateSpec(
         name="negbin_hurdle",
         family="contagem",
         fit_mode="plain",
-        factory=NegativeBinomialHurdleForecaster,
+        factory=_negbin_hurdle,
         description="Hurdle + Binomial Negativa para agravos esparsos.",
     ),
     CandidateSpec(
@@ -205,7 +236,7 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         name="gbdt_conformal",
         family="gbdt+conformal",
         fit_mode="train_cal",
-        factory=lambda: ConformalFloodCalibrator(base_model=_gbdt_v1()),
+        factory=_gbdt_conformal,
         description="Challenger: GBDT monotônico + conformal estático (2023).",
     ),
     CandidateSpec(
@@ -291,6 +322,7 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         family="2-estagios+conformal",
         fit_mode="cal_only",
         factory=_agaci,
+        online=True,
         description="Challenger 1.2.4: F04.1 + AgACI adaptativo normalizado por CNES.",
     ),
     CandidateSpec(
@@ -298,6 +330,7 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         family="2-estagios+conformal",
         fit_mode="cal_only",
         factory=_spci,
+        online=True,
         description="Challenger 1.2.4: F04.1 + SPCI (QRF em resíduos defasados).",
     ),
     CandidateSpec(
@@ -312,7 +345,7 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         name="neural_quantile",
         family="neural",
         fit_mode="plain",
-        factory=NeuralQuantileForecaster,
+        factory=_neural_quantile,
         requires=("torch",),
         description="Spike V2: MLP quantílico (P10-P95) treinado com pinball loss.",
     ),

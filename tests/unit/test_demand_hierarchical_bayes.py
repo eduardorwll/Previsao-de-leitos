@@ -78,7 +78,7 @@ def test_validate_filters_to_train_end_year() -> None:
 
 def test_validate_rejects_holdout_rows() -> None:
     holdout = _panel(n_weeks=4).with_columns(
-        pl.lit(2025, dtype=pl.Int64).alias("target_ano_epi")
+        pl.lit(2026, dtype=pl.Int64).alias("target_ano_epi")
     )
     df = pl.concat([_panel(n_weeks=4), holdout])
     with pytest.raises(LeakageViolationError):

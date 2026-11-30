@@ -27,7 +27,10 @@ from previsao_leitos.audit.hypothesis_ledger import (
     RatchetEvaluation,
 )
 from previsao_leitos.audit.metrics import (
+    compute_xcorr_lag,
+    estimate_surge_probability_from_quantiles,
     evaluate_probabilistic_predictions,
+    expected_calibration_error,
     percentage_error_summary,
     pinball_loss,
 )
@@ -61,8 +64,8 @@ class BenchmarkResult:
     notes: tuple[str, ...] = field(default_factory=tuple)
 
 
-def _fit_one(spec: CandidateSpec, splits: ModelingSplits) -> DemandForecaster:
-    model = spec.factory()
+def _fit_one(spec: CandidateSpec, splits: ModelingSplits, *, seed: int = 42) -> DemandForecaster:
+    model = spec.factory(seed=seed)
     if spec.fit_mode == "plain":
         return model.fit(splits.train_df, splits.feature_cols)
     if spec.fit_mode == "train_cal":
@@ -84,15 +87,26 @@ def _count_shock_response_violations(
     model: DemandForecaster,
     eval_df: pl.DataFrame,
     *,
+    feature_cols: Sequence[str] | None = None,
     bump: float = 0.10,
 ) -> int:
     """Conta quedas de P50 quando o choque hidrológico aumenta (ADR-0001)."""
-    if _SHOCK_COL not in eval_df.columns:
+    candidates = list(feature_cols) if feature_cols is not None else list(eval_df.columns)
+    shock_cols = [
+        col
+        for col in dict.fromkeys([*candidates, _SHOCK_COL])
+        if col in eval_df.columns
+        and (col == _SHOCK_COL or col.startswith(f"{_SHOCK_COL}_lag"))
+    ]
+    if not shock_cols:
         return 0
     try:
         base = model.predict_quantiles(eval_df)["pred_p50"].to_numpy().astype(np.float64)
         bumped = eval_df.with_columns(
-            (pl.col(_SHOCK_COL).fill_null(0.0) + bump).clip(0.0, 1.0).alias(_SHOCK_COL)
+            [
+                (pl.col(col).fill_null(0.0) + bump).clip(0.0, 1.0).alias(col)
+                for col in shock_cols
+            ]
         )
         raised = model.predict_quantiles(bumped)["pred_p50"].to_numpy().astype(np.float64)
     except (DataContractError, KeyError):
@@ -109,21 +123,31 @@ def _peak_timing_error(
     target_col: str,
 ) -> float:
     """Erro absoluto médio (em semanas) entre o pico observado e o pico previsto."""
-    frame = eval_df.select(
-        [
-            pl.col(entity_col),
-            pl.col(week_col),
-            pl.col(target_col),
-        ]
-    ).with_columns(
-        pl.Series("_p50", p50),
-        pl.col(target_col).alias("_obs"),
+    frame = (
+        eval_df.select(
+            [
+                pl.col(entity_col),
+                pl.col(week_col),
+                pl.col(target_col),
+            ]
+        )
+        .with_columns(
+            pl.Series("_p50", p50),
+            pl.col(target_col).alias("_obs"),
+        )
+        .sort([entity_col, week_col])
     )
     errors: list[float] = []
-    for _, group in frame.group_by(entity_col):
-        obs_idx = int(group["_obs"].arg_max() or 0)
-        pred_idx = int(group["_p50"].arg_max() or 0)
-        errors.append(abs(float(obs_idx - pred_idx)))
+    for _, group in frame.group_by(entity_col, maintain_order=True):
+        if group.height == 0:
+            continue
+        obs_idx = group["_obs"].arg_max()
+        pred_idx = group["_p50"].arg_max()
+        if obs_idx is None or pred_idx is None:
+            continue
+        obs_week = float(group[week_col][int(obs_idx)])
+        pred_week = float(group[week_col][int(pred_idx)])
+        errors.append(abs(obs_week - pred_week))
     return float(np.mean(errors)) if errors else 0.0
 
 
@@ -219,18 +243,52 @@ def delta_skill(
     return delta_r2, sign_hit
 
 
+def _surge_calibration_metrics(
+    eval_df: pl.DataFrame,
+    preds: pl.DataFrame,
+    *,
+    target_col: str = "target_y",
+    baseline_col: str = "y_roll12",
+) -> tuple[float | None, float | None]:
+    """Calcula ECE binário de surto e especificidade no interior sem constantes fictícias."""
+    if baseline_col not in eval_df.columns or eval_df.is_empty():
+        return None, None
+    y_true = eval_df[target_col].to_numpy().astype(np.float64)
+    base = eval_df[baseline_col].to_numpy().astype(np.float64)
+    valid_pos = y_true > 1e-9
+    y_surge = np.where(
+        valid_pos & np.where(base > 1e-9, y_true >= 1.10 * base, y_true >= 1.0),
+        1.0,
+        0.0,
+    )
+    surge_thr = 1.10 * np.maximum(base, 1e-6)
+    p_surge = estimate_surge_probability_from_quantiles(preds, surge_thr, baseline=base)
+    ece_val = expected_calibration_error(y_surge, p_surge, n_bins=8)
+
+    interior_spec: float | None = None
+    if "porte_regional" in eval_df.columns:
+        porte = eval_df["porte_regional"].cast(pl.String).to_numpy()
+        int_neg = (porte == "interior") & (y_surge == 0.0)
+        if bool(np.any(int_neg)):
+            interior_spec = float(np.mean(p_surge[int_neg] < 0.50))
+    return interior_spec, ece_val
+
+
 def _metric_row(
     *,
     spec: CandidateSpec,
     metrics: dict[str, Any],
     pct: dict[str, float],
     peak_error: float,
+    xcorr_lag: float,
     monotonic_violations: int,
     fit_seconds: float,
     predict_seconds: float,
     n_obs: int,
     delta_r2: float = float("nan"),
     sign_hit: float = float("nan"),
+    interior_specificity: float | None = None,
+    ece: float | None = None,
 ) -> dict[str, object]:
     return {
         "candidate": spec.name,
@@ -250,7 +308,10 @@ def _metric_row(
         "pinball_p95": float(metrics["pinball_p95"]),
         "cobertura_p10_p90": float(metrics["cobertura_p10_p90"]),
         "peak_timing_error_weeks": peak_error,
+        "xcorr_lag": xcorr_lag,
         "monotonic_violations": monotonic_violations,
+        "interior_specificity": interior_specificity,
+        "ece": ece,
         "wmape": pct["wmape"],
         "erro_pct_mediana": pct["erro_pct_mediana"],
         "erro_pct_p90": pct["erro_pct_p90"],
@@ -299,7 +360,7 @@ def run_benchmark(
             import time
 
             t0 = time.perf_counter()
-            model = _fit_one(spec, splits)
+            model = _fit_one(spec, splits, seed=seed)
             fit_seconds = time.perf_counter() - t0
             t1 = time.perf_counter()
             if spec.online and hasattr(model, "predict_quantiles_online"):
@@ -322,11 +383,14 @@ def run_benchmark(
                 pl.Series("pred_p90", preds["pred_p90"].to_numpy()),
                 pl.Series("pred_p95", preds["pred_p95"].to_numpy()),
             )
+            cluster_col = (
+                "bacia_id" if "bacia_id" in splits.eval_df.columns else splits.entity_col
+            )
             metrics = evaluate_probabilistic_predictions(
                 splits.eval_df,
                 preds,
                 model_name=spec.name,
-                block_col=splits.entity_col,
+                block_col=cluster_col,
                 n_boot=n_boot,
                 seed=seed,
             )
@@ -335,14 +399,25 @@ def run_benchmark(
                 preds["pred_p10"].to_numpy(),
                 alpha=0.10,
             )
+            p50_arr = preds["pred_p50"].to_numpy().astype(np.float64)
             peak_error = _peak_timing_error(
                 splits.eval_df,
-                preds["pred_p50"].to_numpy().astype(np.float64),
+                p50_arr,
                 entity_col=splits.entity_col,
                 week_col="target_semana_epi",
                 target_col="target_y",
             )
-            monotonic_violations = _count_shock_response_violations(model, splits.eval_df)
+            xcorr_lag = compute_xcorr_lag(
+                splits.eval_df,
+                p50_arr,
+                entity_col=splits.entity_col,
+                week_col="target_semana_epi",
+                target_col="target_y",
+            )
+            monotonic_violations = _count_shock_response_violations(
+                model, splits.eval_df, feature_cols=splits.feature_cols
+            )
+            interior_spec, ece_val = _surge_calibration_metrics(splits.eval_df, preds)
             event_mask = (
                 splits.eval_df[_SHOCK_COL].fill_null(0.0).to_numpy() >= 0.5
                 if _SHOCK_COL in splits.eval_df.columns
@@ -364,12 +439,15 @@ def run_benchmark(
                     metrics=metrics,
                     pct=pct,
                     peak_error=peak_error,
+                    xcorr_lag=xcorr_lag,
                     monotonic_violations=monotonic_violations,
                     fit_seconds=fit_seconds,
                     predict_seconds=predict_seconds,
                     n_obs=scored.height,
                     delta_r2=delta_r2,
                     sign_hit=sign_hit,
+                    interior_specificity=interior_spec,
+                    ece=ece_val,
                 )
             )
             prediction_frames.append(
@@ -501,6 +579,12 @@ def summarize_eligibility(
 
 
 def _scorecard_from_row(row: dict[str, Any], *, prefix: str) -> ModelScorecard:
+    raw_spec = row.get("interior_specificity")
+    raw_ece = row.get("ece")
+    interior_spec = (
+        float(raw_spec) if raw_spec is not None and np.isfinite(float(raw_spec)) else None
+    )
+    ece_val = float(raw_ece) if raw_ece is not None and np.isfinite(float(raw_ece)) else None
     return ModelScorecard(
         run_id=str(row["candidate"]),
         model_name=f"{prefix}:{row['candidate']}",
@@ -508,8 +592,8 @@ def _scorecard_from_row(row: dict[str, Any], *, prefix: str) -> ModelScorecard:
         pinball_p95=float(row["pinball_p95"]),
         coverage_p90=float(row["cobertura_p10_p90"]),
         peak_timing_error_weeks=float(row["peak_timing_error_weeks"]),
-        interior_specificity=1.0,
-        ece=0.0,
+        interior_specificity=interior_spec,
+        ece=ece_val,
         monotonic_violations=int(row.get("monotonic_violations") or 0),
     )
 

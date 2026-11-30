@@ -29,7 +29,7 @@ _QUANTILE_LEVELS: tuple[float, ...] = (0.10, 0.50, 0.90, 0.95)
 class HierarchicalBayesForecaster:
     """Pooling parcial `Região ⊂ Bacia` com quantis preditivos via posterior de `mu`."""
 
-    def __init__(self, *, config: HierarchicalBayesConfig | None = None) -> None:
+    def __init__(self, *, config: HierarchicalBayesConfig | None = None, seed: int = 42) -> None:
         # Modo benchmark: mesmas prioris, cadeias mais curtas (o gate de convergência
         # roda no teste @slow com o default rigoroso do módulo). O backend é lido do
         # ambiente para sobreviver ao executor paralelo por alvo.
@@ -37,6 +37,7 @@ class HierarchicalBayesForecaster:
             n_chains=2,
             n_draws=250,
             n_tune=250,
+            random_seed=seed,
             nuts_sampler=os.environ.get("PREVISAO_BAYES_SAMPLER", "auto"),
             device=os.environ.get("PREVISAO_BAYES_DEVICE", "auto"),
         )

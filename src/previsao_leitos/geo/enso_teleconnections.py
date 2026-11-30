@@ -9,6 +9,7 @@ Fronteira obrigatória: Not for patient care or live clinical use.
 
 from __future__ import annotations
 
+import calendar
 from collections.abc import Sequence
 from datetime import date, timedelta
 from typing import Literal
@@ -55,6 +56,14 @@ def classify_enso_regime(oni_c: float) -> EnsoRegime:
     return "neutro"
 
 
+def _oni_season_end_date(ref: date) -> date:
+    """Último dia do trimestre móvel NOAA ONI centrado em `ref` (`[m-1, m, m+1]`)."""
+    end_month = (ref.month % 12) + 1
+    end_year = ref.year + (1 if ref.month == 12 else 0)
+    last_day = calendar.monthrange(end_year, end_month)[1]
+    return date(end_year, end_month, last_day)
+
+
 def parse_noaa_oni_table(raw_text: str) -> pl.DataFrame:
     """Converte o formato ASCII oficial do NOAA CPC ONI (`SEAS YR TOTAL ANOM`) em DataFrame."""
     rows: list[dict[str, object]] = []
@@ -68,7 +77,14 @@ def parse_noaa_oni_table(raw_text: str) -> pl.DataFrame:
         year = int(parts[1])
         anom = float(parts[3])
         month = _NOAA_SEASON_TO_CENTER_MONTH[season]
-        rows.append({"data_ref": date(year, month, 1), "oni_c": anom})
+        ref = date(year, month, 1)
+        rows.append(
+            {
+                "data_ref": ref,
+                "season_end_date": _oni_season_end_date(ref),
+                "oni_c": anom,
+            }
+        )
 
     if not rows:
         raise DataContractError("Tabela NOAA ONI vazia ou fora do formato esperado.")
@@ -83,38 +99,49 @@ def _align_monthly_to_weekly_causal(
 ) -> pl.DataFrame:
     """Projeta colunas mensais para a grade semanal ISO com lag de publicação causal.
 
-    Aplica deslocamento de disponibilidade (`publication_lag_days`) antes do
-    `join_asof(..., strategy="backward")` para garantir que nenhum índice mensal
-    fechado no futuro vaze para uma semana epidemiológica anterior.
+    Para médias trimestrais móveis como o NOAA ONI (centradas em `data_ref`, mês `m`,
+    encerrando apenas no último dia de `m + 1`), soma `publication_lag_days` após
+    o encerramento do trimestre (`season_end_date`) antes do `join_asof(..., "backward")`,
+    impedindo que SST futura do mês `m + 1` vaze para semanas anteriores.
     """
     if "data_ref" not in monthly_df.columns:
         raise DataContractError("monthly_df deve conter a coluna 'data_ref'.")
     if not value_cols:
         raise DataContractError("value_cols vazio para projeção semanal causal.")
+    if publication_lag_days < 1:
+        raise DataContractError(
+            "publication_lag_days deve ser >= 1 dia após encerramento do trimestre "
+            f"(recebido {publication_lag_days})."
+        )
     if any(c not in monthly_df.columns for c in value_cols):
         missing = [c for c in value_cols if c not in monthly_df.columns]
         raise DataContractError(f"Colunas ausentes para projeção semanal: {missing}.")
 
-    norm = (
-        monthly_df.select(["data_ref", *value_cols])
-        .with_columns(
-            pl.col("data_ref").cast(pl.Date),
-            *[pl.col(c).cast(pl.Float64) for c in value_cols],
-        )
-        .with_columns(
-            (pl.col("data_ref") + pl.duration(days=publication_lag_days)).alias("data_disponivel")
-        )
-        .sort("data_disponivel")
+    has_end = "season_end_date" in monthly_df.columns
+    selected = ["data_ref", *(["season_end_date"] if has_end else []), *value_cols]
+    base_norm = monthly_df.select(selected).with_columns(
+        pl.col("data_ref").cast(pl.Date),
+        *([pl.col("season_end_date").cast(pl.Date)] if has_end else []),
+        *[pl.col(c).cast(pl.Float64) for c in value_cols],
     )
+    if not has_end:
+        end_dates = [_oni_season_end_date(d) for d in base_norm["data_ref"].to_list()]
+        base_norm = base_norm.with_columns(pl.Series("season_end_date", end_dates, dtype=pl.Date))
+
+    norm = base_norm.with_columns(
+        (pl.col("season_end_date") + pl.duration(days=publication_lag_days)).alias(
+            "data_disponivel"
+        )
+    ).sort("data_disponivel")
 
     min_date = norm["data_ref"].min()
-    max_date = norm["data_ref"].max()
-    if not isinstance(min_date, date) or not isinstance(max_date, date):
+    max_avail = norm["data_disponivel"].max()
+    if not isinstance(min_date, date) or not isinstance(max_avail, date):
         raise DataContractError("Datas inválidas em monthly_df.data_ref.")
 
     # Grade semanal (toda segunda-feira ISO) cobrindo o intervalo completo
     start_monday = min_date - timedelta(days=min_date.weekday())
-    end_monday = max_date + timedelta(days=publication_lag_days + 7)
+    end_monday = max_avail + timedelta(days=7)
     week_dates: list[date] = []
     cur = start_monday
     while cur <= end_monday:
@@ -133,7 +160,7 @@ def _align_monthly_to_weekly_causal(
             right_on="data_disponivel",
             strategy="backward",
         )
-        .drop(["data_ref", "data_disponivel", "semana_inicio"])
+        .drop(["data_ref", "season_end_date", "data_disponivel", "semana_inicio"])
     )
 
 
@@ -154,7 +181,7 @@ def build_causal_enso_weekly_features(
     monthly_enso_df: pl.DataFrame,
     *,
     lags: Sequence[int] = (1, 4, 8, 12, 24),
-    publication_lag_days: int = 32,
+    publication_lag_days: int = 7,
 ) -> pl.DataFrame:
     """Projeta índices mensais ENSO/Atlântico para grade semanal ISO estritamente causal.
 

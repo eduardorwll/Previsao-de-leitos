@@ -211,3 +211,37 @@ def test_parallel_jobs_merge_targets(tmp_path: Path) -> None:
     manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
     assert manifest["parallel"] is True
     assert manifest["jobs"] == 2
+
+
+def test_backtest_cli_writes_target_in_per_year_and_summary_metrics(tmp_path: Path) -> None:
+    panel = _write_panel(tmp_path / "panel.parquet", years=(2021, 2022, 2023, 2024, 2025))
+    out = tmp_path / "runs"
+    code = cli_main(
+        [
+            "backtest",
+            "--panel-path",
+            str(panel),
+            "--output-dir",
+            str(out),
+            "--run-id",
+            "bt_unit",
+            "--target",
+            "uti_adulto,clinico",
+            "--folds",
+            "2024-2025",
+            "--eval-max-week",
+            "44",
+            "--models",
+            "persistencia",
+            "--n-boot",
+            "5",
+            "--no-report",
+        ]
+    )
+    assert code == 0
+    run_dir = out / "bt_unit"
+    per_year = pl.read_csv(run_dir / "backtest_per_year.csv")
+    summary = pl.read_csv(run_dir / "backtest_summary.csv")
+    assert "target" in per_year.columns
+    assert set(per_year["target"].to_list()) == {"uti_adulto", "clinico"}
+    assert {"mase_pooled", "xcorr_lag", "event_mae"}.issubset(set(summary.columns))

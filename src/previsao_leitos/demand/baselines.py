@@ -59,8 +59,14 @@ class _AnchorResidualBaseline:
         if not self._fitted:
             raise DataContractError(f"{self._NAME} não foi ajustado.")
         anchor = self._anchor(df)
+        q10_off = min(0.0, self._residual_quantiles[0.10])
+        q90_off = max(0.0, self._residual_quantiles[0.90])
+        q95_off = max(q90_off, self._residual_quantiles[0.95])
         return _enforce_non_crossing_non_negative(
-            *(anchor + self._residual_quantiles[q] for q in _QUANTILE_LEVELS)
+            anchor + q10_off,
+            anchor,
+            anchor + q90_off,
+            anchor + q95_off,
         )
 
 

@@ -116,6 +116,7 @@ class AgACIConformalCalibrator:
         self._hist_low_10: list[float] = []
         self._hist_high_90: list[float] = []
         self._hist_high_95: list[float] = []
+        self._hist_times: list[int] = []
         self._q_low_10: float = 0.0
         self._q_high_90: float = 0.0
         self._q_high_95: float = 0.0
@@ -134,8 +135,10 @@ class AgACIConformalCalibrator:
         *,
         cal_df: pl.DataFrame,
         target_col: str = "target_y",
+        year_col: str = "target_ano_epi",
+        week_col: str = "target_semana_epi",
     ) -> AgACIConformalCalibrator:
-        """Ajusta janela inicial de escores normalizados por CNES sobre `cal_df` (<= 2023)."""
+        """Ajusta janela inicial de escores normalizados por CNES sobre `cal_df`."""
         if cal_df.height < 10:
             raise DataContractError(f"cal_df insuficiente para AgACI (n={cal_df.height}).")
         raw = self._base.predict_quantiles(cal_df)
@@ -154,6 +157,11 @@ class AgACIConformalCalibrator:
         self._hist_low_10 = list(s_low_10[-self._window :])
         self._hist_high_90 = list(s_high_90[-self._window :])
         self._hist_high_95 = list(s_high_95[-self._window :])
+        if year_col in cal_df.columns and week_col in cal_df.columns:
+            t_cal = _time_order_keys(cal_df, year_col=year_col, week_col=week_col)
+            self._hist_times = [int(v) for v in t_cal[-self._window :]]
+        else:
+            self._hist_times = []
 
         self._q_low_10 = max(0.0, _finite_sample_quantile(s_low_10, alpha=0.10))
         self._q_high_90 = max(0.0, _finite_sample_quantile(s_high_90, alpha=0.10))
@@ -214,9 +222,23 @@ class AgACIConformalCalibrator:
         k_exp = len(self._gammas)
 
         # Estado isolado por execução (não muta estado congelado de fit_calibration)
-        buf_low = list(self._hist_low_10)
-        buf_hi90 = list(self._hist_high_90)
-        buf_hi95 = list(self._hist_high_95)
+        if (
+            self._hist_times
+            and len(self._hist_times) == len(self._hist_low_10)
+            and "ano_epi" in eval_df.columns
+            and "semana_epi" in eval_df.columns
+            and eval_df.height > 0
+        ):
+            orig_keys = _time_order_keys(eval_df, year_col="ano_epi", week_col="semana_epi")
+            min_orig = int(np.min(orig_keys))
+            keep_idx = [i for i, tk in enumerate(self._hist_times) if tk <= min_orig]
+            buf_low = [self._hist_low_10[i] for i in keep_idx]
+            buf_hi90 = [self._hist_high_90[i] for i in keep_idx]
+            buf_hi95 = [self._hist_high_95[i] for i in keep_idx]
+        else:
+            buf_low = list(self._hist_low_10)
+            buf_hi90 = list(self._hist_high_90)
+            buf_hi95 = list(self._hist_high_95)
 
         alpha_low = np.full(k_exp, 0.10, dtype=np.float64)
         alpha_hi90 = np.full(k_exp, 0.10, dtype=np.float64)
@@ -384,6 +406,7 @@ class SPCIConformalCalibrator:
         self._train_leaves: np.ndarray | None = None
         self._train_res: np.ndarray | None = None
         self._entity_tail_res: dict[str, list[float]] = {}
+        self._entity_tail_times: dict[str, list[int]] = {}
         self._global_q: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._fitted: bool = False
 
@@ -400,16 +423,18 @@ class SPCIConformalCalibrator:
         entities: list[str],
         t_keys: np.ndarray,
         residuals: np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray, dict[str, list[float]]]:
+    ) -> tuple[np.ndarray, np.ndarray, dict[str, list[float]], dict[str, list[int]]]:
         """Constrói matriz causal `(X_lag, y_res)` com atraso mínimo `feedback_lag_weeks`."""
         order = np.argsort(t_keys, kind="stable")
         by_entity: dict[str, list[float]] = {}
+        by_entity_times: dict[str, list[int]] = {}
         x_rows: list[list[float]] = []
         y_rows: list[float] = []
 
         for idx in order:
             ent = entities[int(idx)]
             hist = by_entity.setdefault(ent, [])
+            hist_t = by_entity_times.setdefault(ent, [])
             if len(hist) >= self._lag_weeks + self._n_lags:
                 # Lags estritamente observados <= t - feedback_lag_weeks
                 end_pos = len(hist) - self._lag_weeks
@@ -417,14 +442,21 @@ class SPCIConformalCalibrator:
                 x_rows.append(lag_vec)
                 y_rows.append(float(residuals[int(idx)]))
             hist.append(float(residuals[int(idx)]))
+            hist_t.append(int(t_keys[int(idx)]))
 
         if not x_rows:
             return (
                 np.empty((0, self._n_lags), dtype=np.float64),
                 np.empty(0, dtype=np.float64),
                 by_entity,
+                by_entity_times,
             )
-        return np.asarray(x_rows, dtype=np.float64), np.asarray(y_rows, dtype=np.float64), by_entity
+        return (
+            np.asarray(x_rows, dtype=np.float64),
+            np.asarray(y_rows, dtype=np.float64),
+            by_entity,
+            by_entity_times,
+        )
 
     def _predict_qrf_quantiles(
         self, x_query: np.ndarray
@@ -495,10 +527,12 @@ class SPCIConformalCalibrator:
             else ["_global_"] * cal_df.height
         )
         t_keys = _time_order_keys(cal_df, year_col=year_col, week_col=week_col)
-        x_lag, y_res, hist_map = self._build_lag_matrix_from_residuals(entities, t_keys, res)
-        self._entity_tail_res = {
-            k: v[-(self._n_lags + self._lag_weeks + 4) :] for k, v in hist_map.items()
-        }
+        x_lag, y_res, hist_map, hist_times = self._build_lag_matrix_from_residuals(
+            entities, t_keys, res
+        )
+        tail_len = self._n_lags + self._lag_weeks + 4
+        self._entity_tail_res = {k: v[-tail_len:] for k, v in hist_map.items()}
+        self._entity_tail_times = {k: v[-tail_len:] for k, v in hist_times.items()}
 
         if x_lag.shape[0] >= max(20, 2 * self._min_leaf):
             rf = RandomForestRegressor(
@@ -585,7 +619,24 @@ class SPCIConformalCalibrator:
         t_keys = _time_order_keys(eval_df, year_col=year_col, week_col=week_col)
         unique_times = np.unique(t_keys)
 
-        hist_map: dict[str, list[float]] = {k: list(v) for k, v in self._entity_tail_res.items()}
+        if (
+            self._entity_tail_times
+            and "ano_epi" in eval_df.columns
+            and "semana_epi" in eval_df.columns
+            and eval_df.height > 0
+        ):
+            orig_keys = _time_order_keys(eval_df, year_col="ano_epi", week_col="semana_epi")
+            min_orig = int(np.min(orig_keys))
+            hist_map = {
+                k: [
+                    val
+                    for val, tk in zip(v, self._entity_tail_times.get(k, []), strict=False)
+                    if tk <= min_orig
+                ]
+                for k, v in self._entity_tail_res.items()
+            }
+        else:
+            hist_map = {k: list(v) for k, v in self._entity_tail_res.items()}
         out_10 = np.empty_like(p50)
         out_90 = np.empty_like(p50)
         out_95 = np.empty_like(p50)

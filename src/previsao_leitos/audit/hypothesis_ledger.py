@@ -32,8 +32,8 @@ class ModelScorecard:
     pinball_p95: float
     coverage_p90: float
     peak_timing_error_weeks: float
-    interior_specificity: float
-    ece: float
+    interior_specificity: float | None = None
+    ece: float | None = None
     monotonic_violations: int = 0
     hygiene_failed_gates: int = 0
     extra_metrics: dict[str, float] = field(default_factory=dict)
@@ -45,6 +45,8 @@ class ModelScorecard:
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> ModelScorecard:
         """Reconstrói um ModelScorecard a partir de dicionário JSON."""
+        raw_spec = payload.get("interior_specificity")
+        raw_ece = payload.get("ece")
         return cls(
             run_id=str(payload["run_id"]),
             model_name=str(payload["model_name"]),
@@ -52,8 +54,8 @@ class ModelScorecard:
             pinball_p95=float(payload["pinball_p95"]),
             coverage_p90=float(payload["coverage_p90"]),
             peak_timing_error_weeks=float(payload["peak_timing_error_weeks"]),
-            interior_specificity=float(payload["interior_specificity"]),
-            ece=float(payload["ece"]),
+            interior_specificity=float(raw_spec) if raw_spec is not None else None,
+            ece=float(raw_ece) if raw_ece is not None else None,
             monotonic_violations=int(payload.get("monotonic_violations", 0)),
             hygiene_failed_gates=int(payload.get("hygiene_failed_gates", 0)),
             extra_metrics={
@@ -147,12 +149,17 @@ class ChampionChallengerRatchet:
                 champion.peak_timing_error_weeks,
                 challenger.peak_timing_error_weeks,
             ),
-            "interior_specificity": _metric_delta(
+        }
+        if (
+            champion.interior_specificity is not None
+            and challenger.interior_specificity is not None
+        ):
+            ablation_delta["interior_specificity"] = _metric_delta(
                 champion.interior_specificity,
                 challenger.interior_specificity,
-            ),
-            "ece": _metric_delta(champion.ece, challenger.ece),
-        }
+            )
+        if champion.ece is not None and challenger.ece is not None:
+            ablation_delta["ece"] = _metric_delta(champion.ece, challenger.ece)
 
         blocking: list[str] = []
         if challenger.monotonic_violations > c.max_monotonic_violations:
@@ -170,7 +177,10 @@ class ChampionChallengerRatchet:
                 f"Cobertura P90 abaixo do piso ({challenger.coverage_p90:.3f} < "
                 f"{c.min_coverage_p90:.3f})."
             )
-        if challenger.interior_specificity < c.min_interior_specificity:
+        if (
+            challenger.interior_specificity is not None
+            and challenger.interior_specificity < c.min_interior_specificity
+        ):
             blocking.append(
                 f"Especificidade no interior abaixo do piso "
                 f"({challenger.interior_specificity:.3f} < {c.min_interior_specificity:.3f})."
@@ -192,7 +202,10 @@ class ChampionChallengerRatchet:
             secondary_regressions.append(
                 f"Regressão em Pinball P95 (+{ablation_delta['pinball_p95']['delta_pct']:.2f}%)."
             )
-        if ablation_delta["ece"]["delta_pct"] > c.max_secondary_regression_pct:
+        if (
+            "ece" in ablation_delta
+            and ablation_delta["ece"]["delta_pct"] > c.max_secondary_regression_pct
+        ):
             secondary_regressions.append(
                 f"Regressão em ECE (+{ablation_delta['ece']['delta_pct']:.2f}%)."
             )

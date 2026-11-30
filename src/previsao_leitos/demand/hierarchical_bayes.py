@@ -5,7 +5,7 @@ aleatórios não-centrados de entidade e bacia, sazonalidade de Fourier, tendên
 suave e inclinação de choque hidrológico ex-ante por bacia.
 
 Amostragem em CPU via `nutpie` (NUTS compilado), diagnósticos com `ArviZ`.
-Nenhuma informação do holdout (`ano_epi >= 2025`) é lida: a validação lança
+Nenhuma informação do holdout (`ano_epi >= 2026`) é lida: a validação lança
 `LeakageViolationError` antes de qualquer estatística de agrupamento.
 
 Fronteira obrigatória: Not for patient care or live clinical use.
@@ -53,7 +53,7 @@ class HierarchicalBayesConfig:
     n_harmonics: int = 2
     mp_ctx: str = "spawn"
     train_end_year: int = 2022
-    holdout_year: int = 2025
+    holdout_year: int = 2026
     hierarchical_shock_slope: bool = False
     include_trend: bool = False
     nuts_sampler: str = "auto"  # auto | nutpie | numpyro

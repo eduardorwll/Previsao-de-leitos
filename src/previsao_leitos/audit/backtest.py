@@ -22,9 +22,10 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from previsao_leitos.audit.metrics import pinball_loss
+from previsao_leitos.audit.metrics import compute_xcorr_lag, pinball_loss
 from previsao_leitos.audit.model_benchmark import delta_skill, run_benchmark
 from previsao_leitos.demand.modeling import (
+    PROVISIONAL_2025_MAX_WEEK,
     CapacityBasis,
     CapacityFallback,
     ModelingSplits,
@@ -61,6 +62,7 @@ class FoldMetrics:
     regions_used: int
     monotonic_violations: int
     fit_seconds: float
+    xcorr_lag: float = float("nan")
 
 
 @dataclass(frozen=True)
@@ -115,21 +117,27 @@ def _peak_errors(
     eval_df: pl.DataFrame, preds: pl.DataFrame, *, entity_col: str
 ) -> tuple[float, float]:
     """Erro de pico com sinal (predito - observado) e em módulo, em semanas."""
-    frame = eval_df.select(
-        [
-            pl.col(entity_col),
-            pl.col("target_semana_epi"),
-            pl.col("target_y"),
-        ]
-    ).with_columns(pl.Series("pred_p50", preds["pred_p50"].to_numpy()))
+    frame = (
+        eval_df.select(
+            [
+                pl.col(entity_col),
+                pl.col("target_semana_epi"),
+                pl.col("target_y"),
+            ]
+        )
+        .with_columns(pl.Series("pred_p50", preds["pred_p50"].to_numpy()))
+        .sort([entity_col, "target_semana_epi"])
+    )
     signed: list[float] = []
-    for _, group in frame.group_by(entity_col):
+    for _, group in frame.group_by(entity_col, maintain_order=True):
         if group.height < 2:
             continue
-        obs_idx = int(np.asarray(group["target_y"].arg_max()).item())
-        pred_idx = int(np.asarray(group["pred_p50"].arg_max()).item())
-        obs_week = float(np.asarray(group["target_semana_epi"][obs_idx]).item())
-        pred_week = float(np.asarray(group["target_semana_epi"][pred_idx]).item())
+        obs_idx = group["target_y"].arg_max()
+        pred_idx = group["pred_p50"].arg_max()
+        if obs_idx is None or pred_idx is None:
+            continue
+        obs_week = float(group["target_semana_epi"][int(obs_idx)])
+        pred_week = float(group["target_semana_epi"][int(pred_idx)])
         signed.append(pred_week - obs_week)
     if not signed:
         return float("nan"), float("nan")
@@ -208,6 +216,13 @@ def evaluate_fold(
             continue
         mae_macro, mase_macro, regions_used = _region_stats(ranked, preds)
         peak_signed, peak_abs = _peak_errors(ranked, preds, entity_col="nome_regiao_saude")
+        xcorr_lag = compute_xcorr_lag(
+            ranked,
+            preds["pred_p50"].to_numpy().astype(np.float64),
+            entity_col="nome_regiao_saude",
+            week_col="target_semana_epi",
+            target_col="target_y",
+        )
         event_mae, event_share = _event_mae(ranked, preds, threshold=_EVENT_THRESHOLD)
         observed_mean = float(np.mean(ranked["target_y"].to_numpy()))
         delta_r2, sign_hit = delta_skill(
@@ -230,6 +245,7 @@ def evaluate_fold(
                 "pinball_p95": float(row["pinball_p95"]),
                 "peak_signed_weeks": peak_signed,
                 "peak_abs_weeks": peak_abs,
+                "xcorr_lag": xcorr_lag,
                 "shape_corr": _shape_correlation(ranked, preds),
                 "delta_r2": delta_r2,
                 "sign_hit": sign_hit,
@@ -261,11 +277,15 @@ def summarize_backtest(fold_metrics: pl.DataFrame) -> pl.DataFrame:
         pl.col("mase_macro").mean().alias("mase_mean"),
         pl.col("mase_macro").max().alias("mase_worst"),
         pl.col("mase_macro").min().alias("mase_best"),
+        pl.col("mase_pooled").fill_nan(None).median().alias("mase_pooled"),
         pl.col("rank_fold").median().alias("rank_median"),
         (pl.col("rank_fold") == 1).sum().alias("fold_wins"),
         pl.len().alias("n_folds"),
         pl.col("coverage_p10_p90").median().alias("coverage_median"),
         pl.col("peak_abs_weeks").median().alias("peak_abs_median"),
+        pl.col("peak_signed_weeks").fill_nan(None).median().alias("peak_signed_median"),
+        pl.col("xcorr_lag").fill_nan(None).median().alias("xcorr_lag"),
+        pl.col("event_mae").fill_nan(None).median().alias("event_mae"),
         pl.col("delta_r2").median().alias("delta_r2_median"),
         pl.col("sign_hit").median().alias("sign_hit_median"),
         pl.col("monotonic_violations").sum().alias("monotonic_violations"),
@@ -301,14 +321,23 @@ def run_rolling_backtest(
         raise DataContractError(
             f"Backtest não pode incluir anos >= {SplitPolicy().holdout_year} (holdout)."
         )
+    if 2025 in eval_years and (
+        eval_max_week is None or eval_max_week > PROVISIONAL_2025_MAX_WEEK
+    ):
+        raise DataContractError(
+            "Backtest incluindo 2025 (provisório, G4 > 10%) exige "
+            f"`eval_max_week <= {PROVISIONAL_2025_MAX_WEEK}`."
+        )
 
     fold_frames: list[pl.DataFrame] = []
     prediction_frames: list[pl.DataFrame] = []
     for year in eval_years:
         panel_year = panel
-        if eval_max_week is not None:
+        year_max_week: int | None = None
+        if eval_max_week is not None and year == 2025:
+            year_max_week = eval_max_week
             panel_year = panel.filter(
-                (pl.col("ano_epi") != year) | (pl.col("semana_epi") <= eval_max_week)
+                (pl.col("ano_epi") != 2025) | (pl.col("semana_epi") <= eval_max_week)
             )
         policy = SplitPolicy(
             train_end_year=year - 2,
@@ -325,6 +354,7 @@ def run_rolling_backtest(
             admissions_momentum=admissions_momentum,
             capacity_basis=capacity_basis,
             capacity_fallback=capacity_fallback,
+            eval_max_week=year_max_week,
         )
         result = run_benchmark(
             splits,
@@ -332,7 +362,7 @@ def run_rolling_backtest(
             candidates=candidates,
             n_boot=n_boot,
             seed=seed,
-            include_ratchet=False,
+            include_ratchet=True,
         )
         fold_frames.append(evaluate_fold(splits, result, run_id=run_id))
         prediction_frames.append(

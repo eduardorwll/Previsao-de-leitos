@@ -175,14 +175,19 @@ def resolve_targets(selection: str | Sequence[str]) -> tuple[TargetSpec, ...]:
     return tuple(ALL_TARGET_SPECS[k] for k in keys)
 
 
+#: Limite provisório de semanas para 2025 enquanto o gate G4 de censura estiver > 10% (ADR-0011).
+PROVISIONAL_2025_MAX_WEEK: int = 44
+
+
 def attach_capacity(
     panel: pl.DataFrame,
     spec: TargetSpec,
     *,
+    train_end_year: int = 2022,
     capacity_basis: CapacityBasis = "sus",
     capacity_fallback: CapacityFallback = "demand_mean",
 ) -> pl.DataFrame:
-    """Deriva `capacidade_sem` na unidade do alvo, com fallback causal (`<= 2022`).
+    """Deriva `capacidade_sem` na unidade do alvo, com fallback causal (`<= train_end_year`).
 
     `capacity_basis="existing"` usa todos os leitos existentes (SUS ou não) e só
     está disponível para alvos que declaram `capacity_column_alt`.
@@ -203,7 +208,7 @@ def attach_capacity(
         raise DataContractError(
             f"Coluna de capacidade '{column}' ausente para o alvo '{spec.key}'."
         )
-    train = panel.filter(pl.col("ano_epi") <= 2022)
+    train = panel.filter(pl.col("ano_epi") <= train_end_year)
     fallback = (
         train.group_by("nome_regiao_saude")
         .agg(
@@ -263,6 +268,7 @@ def make_modeling_splits(
     admissions_momentum: bool = False,
     capacity_basis: CapacityBasis = "sus",
     capacity_fallback: CapacityFallback = "demand_mean",
+    eval_max_week: int | None = None,
 ) -> ModelingSplits:
     """Constrói `train`/`cal`/`eval` causais para um alvo, sem tocar no holdout."""
     spec = ALL_TARGET_SPECS[target] if isinstance(target, str) else target
@@ -272,10 +278,35 @@ def make_modeling_splits(
             f"eval_year={eval_year} atinge o holdout ({active_policy.holdout_year}); "
             "reservado ao Marco M2 com `--allow-holdout`."
         )
+    if eval_year == 2025:
+        if eval_max_week is None or eval_max_week > PROVISIONAL_2025_MAX_WEEK:
+            raise DataContractError(
+                "Avaliação de 2025 é provisória (G4 > 10%) e exige truncamento "
+                f"explícito com eval_max_week <= {PROVISIONAL_2025_MAX_WEEK}."
+            )
+        panel = panel.filter(
+            (pl.col("ano_epi") != 2025) | (pl.col("semana_epi") <= eval_max_week)
+        )
     validate_modeling_panel(panel, spec)
 
+    cal_year = eval_year - 1
+    if eval_year <= active_policy.train_end_year + 2:
+        effective_train_end_year = min(active_policy.train_end_year, eval_year - 2)
+    else:
+        effective_train_end_year = eval_year - 2
+    effective_policy = SplitPolicy(
+        train_end_year=effective_train_end_year,
+        cal_year=cal_year,
+        dev_audit_year=eval_year,
+        holdout_year=active_policy.holdout_year,
+    )
+
     enriched = attach_capacity(
-        panel, spec, capacity_basis=capacity_basis, capacity_fallback=capacity_fallback
+        panel,
+        spec,
+        train_end_year=effective_train_end_year,
+        capacity_basis=capacity_basis,
+        capacity_fallback=capacity_fallback,
     )
     dynamic_cols: tuple[str, ...] = DYNAMIC_FEATURE_COLS
     if admissions_momentum:
@@ -290,7 +321,6 @@ def make_modeling_splits(
         ["nome_regiao_saude", "ano_epi", "semana_epi", "porte_regional", "enso_regime", "bacia_id"]
     )
 
-    cal_year = eval_year - 1
     splits_cal = prepare_global_demand_splits(
         enriched,
         entity_col="nome_regiao_saude",
@@ -301,7 +331,7 @@ def make_modeling_splits(
         horizon_weeks=horizon_weeks,
         lag_weeks=(0, 1, 2),
         eval_year=cal_year,
-        policy=active_policy,
+        policy=effective_policy,
         allow_holdout=allow_holdout,
     )
     splits_eval = prepare_global_demand_splits(
@@ -314,13 +344,31 @@ def make_modeling_splits(
         horizon_weeks=horizon_weeks,
         lag_weeks=(0, 1, 2),
         eval_year=eval_year,
-        policy=active_policy,
+        policy=effective_policy,
         allow_holdout=allow_holdout,
     )
 
     join_keys = ["nome_regiao_saude", "ano_epi", "semana_epi"]
     cal_df = splits_cal.eval_df.join(origin_meta, on=join_keys, how="left")
     eval_df = splits_eval.eval_df.join(origin_meta, on=join_keys, how="left")
+
+    # Fronteira causal h semanas entre calibração e avaliação: remove alvos de `cal_df`
+    # que ainda não maturararam na origem mais antiga de `eval_df` (ex.: sem. 52 de cal_year
+    # quando a semana 1 de eval_year tem origem em cal_year sem. 51 com h=2).
+    if not eval_df.is_empty():
+        min_orig_year, min_orig_week = (
+            eval_df.select(["ano_epi", "semana_epi"])
+            .sort(["ano_epi", "semana_epi"])
+            .row(0)
+        )
+        cal_df = cal_df.filter(
+            (pl.col("target_ano_epi") < int(min_orig_year))
+            | (
+                (pl.col("target_ano_epi") == int(min_orig_year))
+                & (pl.col("target_semana_epi") <= int(min_orig_week))
+            )
+        )
+
     return ModelingSplits(
         train_df=splits_eval.train_df,
         cal_df=cal_df,

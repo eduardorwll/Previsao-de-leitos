@@ -82,6 +82,34 @@ def test_parse_noaa_oni_table_reads_official_ascii_format() -> None:
     df = parse_noaa_oni_table(sample_noaa)
     assert df.height == 4
     assert df["data_ref"][0] == date(2023, 1, 1)
+    assert df["season_end_date"][0] == date(2023, 2, 28)
+    assert df["season_end_date"][3] == date(2024, 6, 30)
     assert df["oni_c"][2] == pytest.approx(1.9)
+
+
+def test_oni_quarter_does_not_leak_before_season_end_plus_publication_lag() -> None:
+    sample_noaa = (
+        "SEAS YR TOTAL ANOM\n"
+        "JFM 2024 27.0 0.2\n"
+        "FMA 2024 27.0 0.2\n"
+        "MAM 2024 27.0 0.2\n"
+        "AMJ 2024 27.8 2.5\n"
+    )
+    df_a = parse_noaa_oni_table(sample_noaa)
+    df_b = df_a.with_columns(
+        pl.when(pl.col("data_ref") == date(2024, 5, 1))
+        .then(pl.lit(-2.5))
+        .otherwise(pl.col("oni_c"))
+        .alias("oni_c")
+    )
+    wk_a = build_causal_enso_weekly_features(df_a, lags=(1, 4), publication_lag_days=7)
+    wk_b = build_causal_enso_weekly_features(df_b, lags=(1, 4), publication_lag_days=7)
+
+    # AMJ 2024 encerra em 2024-06-30; com lag=7d só fica disponível em 2024-07-07 (semana 28).
+    # Logo todas as semanas até a semana 27 (fim de junho/início de julho) ficam idênticas.
+    pre_a = wk_a.filter((pl.col("ano_epi") == 2024) & (pl.col("semana_epi") <= 27))
+    pre_b = wk_b.filter((pl.col("ano_epi") == 2024) & (pl.col("semana_epi") <= 27))
+    assert pre_a.height > 0
+    assert pre_a.equals(pre_b)
 
 
