@@ -21,7 +21,7 @@ from previsao_leitos.ingestion import fetch_noaa_enso_monthly
 
 DATA_RAW = Path("data/raw")
 DATA_PROCESSED = Path("data/processed")
-_HOLDOUT_YEAR = 2025
+_HOLDOUT_YEAR = 2025  # default; pode ser 2026 via --holdout-year (transição F46)
 
 _REQUIRED_PANEL_COLS = (
     "nome_regiao_saude",
@@ -47,11 +47,12 @@ def build_modeling_panel(
     oof_path: Path,
     enso_cache_dir: Path = DATA_RAW / "wave2a",
     max_year: int = 2024,
+    holdout_year: int = _HOLDOUT_YEAR,
 ) -> pl.DataFrame:
     """Combina painel v3, OOF hidrológico e ENSO sem jamais carregar o holdout."""
-    if max_year >= _HOLDOUT_YEAR:
+    if max_year >= holdout_year:
         raise ValueError(
-            f"max_year={max_year} atinge o holdout {_HOLDOUT_YEAR}; use <= 2024."
+            f"max_year={max_year} atinge o holdout {holdout_year}; use <= {holdout_year - 1}."
         )
     if not panel_path.exists():
         raise FileNotFoundError(f"Painel v3 ausente: {panel_path}")
@@ -110,11 +111,20 @@ def main(argv: list[str] | None = None) -> int:
         "--out", default=str(DATA_PROCESSED / "rs_modeling_panel_v3.parquet")
     )
     parser.add_argument("--max-year", type=int, default=2024)
+    parser.add_argument(
+        "--holdout-year",
+        type=int,
+        default=_HOLDOUT_YEAR,
+        help="Ano lacrado. Use 2026 para incluir 2025 na avaliação (transição F46).",
+    )
     args = parser.parse_args(argv)
 
     panel_path = Path(args.panel_path)
     panel = build_modeling_panel(
-        panel_path=panel_path, oof_path=Path(args.oof_path), max_year=args.max_year
+        panel_path=panel_path,
+        oof_path=Path(args.oof_path),
+        max_year=args.max_year,
+        holdout_year=args.holdout_year,
     )
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -130,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
             "panel_v3_sha256": _sha256(panel_path),
             "oof_sha256": _sha256(Path(args.oof_path)),
         },
-        "holdout_policy": f"max_year={args.max_year} < {_HOLDOUT_YEAR}",
+        "holdout_policy": f"max_year={args.max_year} < {args.holdout_year}",
         "disclaimer": "Not for patient care or live clinical use.",
     }
     manifest_path = out_path.with_suffix(".manifest.json")

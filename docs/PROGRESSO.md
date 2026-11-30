@@ -143,6 +143,7 @@
 - [x] **F43 — piloto SRAG (REJEITADO):** dados abertos, 67.581 registros RS; ΔR² misto e nulo nas folds 2020/21 (sem histórico); lag 10 dias; última alavanca causal fechada ([43-piloto-srag.md](features/43-piloto-srag.md))
 - [x] **F44 — estudo das bases e novas ideias:** 13 itens novos (e-SUS A17, SINAN A16, SRAG como rótulo B19/D11, GEFS→F03 A19, CNES habilitações A18) ([44-estudo-bases-e-novas-ideias.md](features/44-estudo-bases-e-novas-ideias.md))
 - [x] **F45 — A17 (e-SUS SG) encerrado:** 403 nos objetos SGL e API autenticada; sem histórico pré-2020, não ajuda as folds pandêmicas ([45-a17-sgl-bloqueado.md](features/45-a17-sgl-bloqueado.md))
+- [x] **F46 — transição 2025 + A16 bloqueado:** painel 2025 gerado; avaliação-ponte (MASE 0,983; ΔR² UTI 0,011) não promovível; A16 bloqueado (DATASUS/TABNET) ([46-transicao-2025-e-a16.md](features/46-transicao-2025-e-a16.md), [ADR-0011](adr/0011-transicao-avaliacao-2025.md))
 - [x] **Relatório de ideias de mudança e melhoria:** priorização impacto × esforço, roadmap 30/60/90 e metas em ΔR²/fase ([IDEIAS-MELHORIA.md](IDEIAS-MELHORIA.md))
 - [x] **Inventário completo de possibilidades de melhoria:** 50+ itens em 7 camadas (dados, modelagem, incerteza, avaliação, produto, engenharia, governança) com ganho/custo/risco/status ([POSSIBILIDADES-MELHORIA.md](POSSIBILIDADES-MELHORIA.md))
 - [x] **Relatório Técnico v1.7.0 (PDF):** 14 páginas, 8 figuras 300 DPI, gate delta_r2, suíte completa (242 testes, 85%) ([docs/RELEASES/v1.7.0-relatorio-tecnico](RELEASES/v1.7.0-relatorio-tecnico/README.md))
