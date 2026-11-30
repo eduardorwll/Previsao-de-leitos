@@ -30,10 +30,10 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs/RELEASES/v1.7.0-relatorio-tecnico"
+OUT = ROOT / "docs/RELEASES/v1.8.0-relatorio-tecnico"
 HTML_OUT = ROOT / "reports/relatorios"
 FIG = OUT / "figures"
-VERSION = "v1.7.0"
+VERSION = "v1.8.0"
 TODAY = date(2026, 11, 28).isoformat()
 
 PALETTE = {
@@ -74,6 +74,11 @@ def load_folds() -> pl.DataFrame:
     return pl.read_csv(ROOT / "reports/runs/v17_champion/backtest_folds.csv").filter(
         pl.col("candidate").is_in([CHAMPION, "persistencia"])
     )
+
+
+def load_2025() -> dict[str, dict]:
+    df = pl.read_csv(ROOT / "reports/runs/f46_final/backtest_summary.csv")
+    return {row["target"]: row for row in df.filter(pl.col("candidate") == CHAMPION).iter_rows(named=True)}
 
 
 def load_hygiene() -> dict:
@@ -352,6 +357,7 @@ def card(title: str, body: str) -> str:
 
 def build_html(data: dict) -> str:
     s = data["summary"]
+    s25 = data["summary_2025"]
     hyg = data["hygiene"]
     gates = {g["gate_id"]: g for g in hyg["scorecard"]["gates"]}
 
@@ -437,6 +443,10 @@ def build_html(data: dict) -> str:
         ["Neural quantílico (MLP)", "Nova classe", "+2,5% a +12,1% de MASE"],
         ["Capacidade `existente`", "Correção de denominador", "MASE +0,56% / +1,14%"],
         ["Fallback `capacity_median`", "Correção de fallback", "MASE −0,11%, mas cobertura −0,0006"],
+        ["SRAG (SIVEP) como feature", "ΔR²/fase", "Misto; nulo nas folds 2020/21"],
+        ["e-SUS SG (A17)", "Nowcast sindrômico", "Bloqueado (403) e sem histórico pré-2020"],
+        ["SINAN leptospirose (A16)", "Onda 2", "Bloqueado (FTP/TABNET)"],
+        ["Nowcast da cauda 2025", "Correção de censura", "Não corrige diárias (triângulo é de internações)"],
     ]
     rej_tbl = table(["Experimento", "Alvo", "Veredito"], rejected, "small")
 
@@ -652,7 +662,7 @@ li {{ margin-bottom: 3px; }}
   <div class="meta">
     <div><b>Commit</b>{sha}</div>
     <div><b>Testes</b>242 passando · 85% cobertura</div>
-    <div><b>Holdout</b>2025 lacrado (não lido)</div>
+    <div><b>Holdout</b>2026 · 2025 provisório</div>
     <div><b>Escopo</b>30 regiões · 2010–2024</div>
   </div>
 </div>
@@ -777,6 +787,20 @@ apenas G3 reflete um problema de dado.</figcaption></figure>
 <figure class="fig">{b64img(data['figs']['phase'], 'Erro de fase')}
 <figcaption><b>Fig. 7</b> — Erro absoluto de fase do pico. Aqui o campeão é <i>pior</i> que a
 persistência: antecipar o pico exige informação que o painel atual não contém.</figcaption></figure>
+
+<h3>4.3 Avaliação 2025 (provisória)</h3>
+<p>Com o OOF hidrológico regenerado para 2025, o ano foi avaliado (treino ≤2023,
+calibração 2024). Como o SIH de 2025 está <b>censurado à direita</b> (G4 = 37,9%),
+a avaliação oficial usa <b>semana ≤ 44</b>.</p>
+{table(["Alvo", "MASE", "Cobertura", "ΔR²", "Sinal", "Fase (sem.)"], [
+    ["UTI adulto", pt(s25["uti_adulto"]["mase_median"], 3), pt(s25["uti_adulto"]["coverage_median"], 3), pt(s25["uti_adulto"]["delta_r2_median"], 3), pt(s25["uti_adulto"]["sign_hit_median"], 3), pt(s25["uti_adulto"]["peak_abs_median"], 1)],
+    ["Clínico", pt(s25["clinico"]["mase_median"], 3), pt(s25["clinico"]["coverage_median"], 3), pt(s25["clinico"]["delta_r2_median"], 3), pt(s25["clinico"]["sign_hit_median"], 3), pt(s25["clinico"]["peak_abs_median"], 1)],
+    ["Respiratório", pt(s25["respiratorio"]["mase_median"], 3), pt(s25["respiratorio"]["coverage_median"], 3), pt(s25["respiratorio"]["delta_r2_median"], 3), pt(s25["respiratorio"]["sign_hit_median"], 3), pt(s25["respiratorio"]["peak_abs_median"], 1)],
+], "small")}
+<div class="box alert"><b>2025 é provisório.</b> O G4 de 37,9% indica que o SIH não
+fechou o ano; a promoção do default (2025 avaliação / 2026 holdout) fica condicionada
+a G4 ≤ 10%. O nowcast Chain-Ladder da cauda foi testado e <b>não aprovado</b>: corrige
+internações, não diárias.</div>
 
 <div class="box insight"><b>Diagnóstico da pandemia:</b> 2020–2021 não são ruído. A ocupação de UTI
 no estado foi 1,32× (2020) e 1,83× (2021) o nível de 2019; a mediana regional do choque foi 2,03×.
@@ -935,6 +959,7 @@ def main() -> int:
     data = {
         "summary": summary,
         "hygiene": hygiene,
+        "summary_2025": load_2025(),
         "preds": preds,
         "panel": panel,
         "inventory": inventory(),
