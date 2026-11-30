@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **Flag de surto (B3 produtizado, F40):** `SurgeTimingModel` + `scripts/run_surge_timing.py` preveem semanas até o pico e emitem flag conservadora (`≤3` semanas). UTI 2024: MAE 3,55 sem., precisão **0,92**, recall 0,16 — alerta com poucos falsos positivos, complementar ao nowcast.
 - **F39 — B3/B5/B4 contra o nowcast:** B3 (timing do pico) reduz o erro de tempo em 15–20% mas recall baixo — flag conservador possível; B5 (tendência curta) e B4 (multi-horizonte) rejeitados: a mudança de ocupação é imprevisível em 1–6 semanas com as features atuais. Confirma que o defeito é informativo, não de modelagem.
 - **Inventário completo de possibilidades de melhoria:** `docs/POSSIBILIDADES-MELHORIA.md` — 50+ itens em 7 camadas, com evidência, ganho esperado, custo, risco e status; complementa o resumo priorizado em `IDEIAS-MELHORIA.md`.
 - **F38b — remover features colineares (rejeitado):** remover `indice_aterro_varzea`, `exposicao_aterro_ativa` e `severidade_hidro_f03_oof` derruba o VIF de 12,99 para 2,05, mas piora o MASE (+0,6% clínico) e o ΔR² (−24% UTI). Colinearidade não implica redundância: o G1 é estrutural e não deve ser "corrigido" removendo features.
