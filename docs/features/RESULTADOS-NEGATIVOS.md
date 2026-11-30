@@ -32,6 +32,7 @@ monotônicas.
 | **F39 — B3 timing do pico** | Fase | MAE de tempo −15–20% vs base, mas recall@3 baixo (0,09–0,37) | ⚠️ | Flag de surto com alta precisão (0,7–1,0) possível; não reduz a fase do nível sem integração ([39](39-b3-b5-b4-nowcast.md)) |
 | **F41 — A12 calendário** | Feriados/inverno | Ganhos e perdas alternam entre anos | ❌ | Sem melhora consistente ([41](41-a12-a13-b15.md)) |
 | **F43 — SRAG (SIVEP) como leading indicator** | Feature viral semanal | ΔR² misto: ganho em 2022, contraditório em 2023/2024; inútil em 2020/21 (sem histórico) | ❌ | Última alavanca causal aberta fechada; lag de 10 dias corrói o lead ([43](43-piloto-srag.md)) |
+| **F45 — e-SUS SG (nowcast sindrômico)** | Microdados SG | Objetos SGL com 403; API autenticada | ❌ | Além do acesso, sem histórico pré-2020: não pode ajudar as folds 2020/21 ([45](45-a17-sgl-bloqueado.md)) |
 | **F41 — A13 previsão de chuva** | Chuva futura (oráculo) | ΔR² não melhora nem com chuva futura perfeita | ❌ | Não vale adquirir fonte aberta |
 | **F41 — B15 spillover espacial** | Fluxos de referência | 81% de nulos; caro e sem evidência de lead | ⏸️ | Adiado |
 | **F39 — B5 tendência curta** | ΔR² | Sem ganho confiável após corrigir vazamento | ❌ | Médias móveis na semana-alvo vazam o alvo; campeão já tem nível+momento |

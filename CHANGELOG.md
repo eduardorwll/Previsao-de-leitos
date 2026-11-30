@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **A17 e-SUS SG encerrado (F45):** os objetos SGL do catálogo retornam 403 e a API exige autenticação; além disso, o sistema só existe desde mar/2020, sem histórico para treinar as folds 2020/21. Critério novo: a feature precisa de histórico anterior às folds de avaliação.
 - **F44 — estudo das bases e novas ideias:** varredura das 11 fontes com uso específico no projeto e 13 ideias novas (A16–A23, B19–B20, D10–D11). Destaques: e-SUS SG como nowcast sindrômico (A17), SINAN notificações para a onda 2 (A16), SRAG como rótulo de onda para o B3 (B19) e GEFS para o modelo de enchente (A19).
 - **Piloto SRAG (F43, rejeitado):** microdados abertos do SIVEP-Gripe (2019–2024, 67.581 registros RS com UTI) agregados em região-semana. Correlação intra-ano 0,74–0,84, mas ΔR² misto: ganho em 2022, contraditório em 2023/2024 e **nulo em 2020/21** (sem histórico pré-pandemia). Lag de digitação mediano 10 dias. Fecha a última alavanca causal aberta do V1.
 - **F41 — A12/A13/B15:** calendário (rejeitado, misto), previsão de chuva (rejeitada pelo oráculo: chuva futura perfeita não melhora ΔR²) e spillover espacial (adiado: fluxos com 81% de nulos). Esgota os itens baratos testáveis antes do SIVEP.
