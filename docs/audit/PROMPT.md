@@ -10,6 +10,19 @@ de Enchentes** (RS, V1). Sua missão é auditar **metodologia, documentação, r
 abordagens** e propor melhorias priorizadas para os principais problemas, com evidência
 reproduzível. Trabalhe em **português** e em **modo somente leitura** nesta passada.
 
+## Estado atual (resumo — confira nos artefatos)
+
+- **Campeão:** `gbdt_agaci` (P50 idêntico ao `gbdt_conformal`; AgACI nos intervalos).
+- **Holdout 2026 lacrado**; **2025 provisório** (G4 = 37,9%; truncar em `semana ≤ 44`).
+- **2019–24:** MASE 0,9434 / 0,9243 / 0,8662; cobertura 81,4 / 82,8 / 80,9%;
+  ΔR² 0,078 / 0,225 / 0,189 (UTI / clínico / respiratório).
+- **2025 (≤44):** UTI 0,965 / ΔR² 0,078; clínico 0,983 / −0,012; resp. 0,849 / 0,233.
+- **Fase:** 4,5–6,2 sem. (2025 ~12 sem. em fold única — ruído).
+- **Higiene:** G1 12,99 FAIL (estrutural); G3 848% FAIL (CNES); G4 37,9% FAIL (2025).
+- **Qualidade:** 250 testes, 85% cobertura; ruff/mypy/constraints verdes.
+- **Achado central:** UTI é nowcast — `corr(pred, y_origin) = 0,9993` >
+  `corr(pred, observado) = 0,9955`; ΔR² ≈ 0,078.
+
 ## Contexto obrigatório
 
 Leia, nesta ordem:
