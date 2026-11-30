@@ -139,6 +139,7 @@
 - [x] **F38b — remover features colineares (REJEITADO):** VIF 12,99→2,05 mas MASE +0,6% (clínico) e ΔR² −24% (UTI); colinearidade ≠ redundância, G1 é estrutural ([38-analise-vif-g3-forense-b1b2.md](features/38-analise-vif-g3-forense-b1b2.md))
 - [x] **F39 — B3/B5/B4 (nowcast):** B3 timing marginal (recall baixo, precisão alta); B5 e B4 rejeitados — a mudança em 1–6 sem é imprevisível com as features atuais ([39-b3-b5-b4-nowcast.md](features/39-b3-b5-b4-nowcast.md))
 - [x] **F40 — B3 produtizado:** `SurgeTimingModel` + script; flag conservadora de surto (precisão 0,92, recall 0,16, MAE 3,55 sem. em UTI 2024) ([40-surge-timing-produto.md](features/40-surge-timing-produto.md))
+- [x] **F41 — A12/A13/B15:** calendário rejeitado; previsão de chuva rejeitada por oráculo (chuva futura perfeita não melhora ΔR²); spillover adiado (81% nulos) ([41-a12-a13-b15.md](features/41-a12-a13-b15.md))
 - [x] **Relatório de ideias de mudança e melhoria:** priorização impacto × esforço, roadmap 30/60/90 e metas em ΔR²/fase ([IDEIAS-MELHORIA.md](IDEIAS-MELHORIA.md))
 - [x] **Inventário completo de possibilidades de melhoria:** 50+ itens em 7 camadas (dados, modelagem, incerteza, avaliação, produto, engenharia, governança) com ganho/custo/risco/status ([POSSIBILIDADES-MELHORIA.md](POSSIBILIDADES-MELHORIA.md))
 - [x] **Relatório Técnico v1.7.0 (PDF):** 14 páginas, 8 figuras 300 DPI, gate delta_r2, suíte completa (242 testes, 85%) ([docs/RELEASES/v1.7.0-relatorio-tecnico](RELEASES/v1.7.0-relatorio-tecnico/README.md))
