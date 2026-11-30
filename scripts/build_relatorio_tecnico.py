@@ -30,10 +30,10 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs/RELEASES/v1.9.0-relatorio-tecnico"
+OUT = ROOT / "docs/RELEASES/v1.9.1-relatorio-tecnico"
 HTML_OUT = ROOT / "reports/relatorios"
 FIG = OUT / "figures"
-VERSION = "v1.9.0"
+VERSION = "v1.9.1"
 TODAY = date(2026, 11, 28).isoformat()
 
 PALETTE = {
@@ -740,6 +740,68 @@ UTI fica em 0,078. É a diferença entre <b>nowcast</b> e <b>previsão</b>.</fig
 MASE é dominado pela âncora: em UTI, o modelo acrescenta <b>zero</b> variância explicada sobre a
 ocupação de duas semanas antes (ΔR² = 0,00) e explica apenas 7,8% da mudança. O problema que resta é
 o <b>erro de fase</b>: o pico previsto chega de 2,5 a 3,6 semanas depois do observado.</div>
+
+<h3>2.1 Régua de origem móvel</h3>
+<p>Cada fold <i>y</i> é construída com <b>treino ≤ y−2</b>, <b>calibração = y−1</b> e
+<b>avaliação = y</b>. O holdout nunca é lido: até a v1.8.0 era 2025; a partir da v1.9.0
+(ADR-0011), <b>2025 é avaliação e 2026 é o holdout</b>. O determinismo é garantido por
+seed fixa (42) e `random_state` fixo no GBDT; o bootstrap usa a mesma seed.</p>
+<p><b>Pré-registro:</b> o critério de aceitação é definido <i>antes</i> de rodar cada
+experimento; se falhar, o resultado é rejeitado e documentado — sem escolher a métrica
+depois de ver o resultado.</p>
+
+<h3>2.2 Definição das métricas</h3>
+{table(["Métrica", "Definição", "Leitura"], [
+    ["MASE", "MAE do modelo ÷ MAE da persistência", "&lt;1 = ganho; 1 = empate; &gt;1 = pior"],
+    ["MAE", "Erro absoluto médio, na unidade do alvo (leitos-dia/semana)", "Quanto menor, melhor"],
+    ["Pinball loss", "Perda quantílica assimétrica que treina P10/P50/P90/P95", "Avalia o quantil, não só a média"],
+    ["Cobertura P10–P90", "Fração de observações dentro da banda", "Nominal 80%; &lt;80% = banda estreita"],
+    ["ΔR² (mudança)", "1 − SSE(d_real − d_pred) ÷ SSE(d_real), com d = valor − y_origin", "0 = só repete a âncora; &gt;0 = prevê a mudança"],
+    ["Acerto de sinal", "Fração de semanas com o sinal da mudança correto", "50% = moeda"],
+    ["Erro de fase", "|semana do pico previsto − semana do pico observado|", "Quanto menor, melhor"],
+    ["Violações monotônicas", "Quedas do P50 quando o choque hidrológico aumenta", "Deve ser 0 (ADR-0001)"],
+    ["WMAPE", "Erro absoluto ponderado pelo volume", "Penaliza erro em regiões grandes"],
+])}
+
+<h3>2.3 Gates de higiene (G1–G8)</h3>
+<p>Os gates auditam a <b>coerência física e estatística</b> do painel antes de qualquer
+modelagem. Um gate em <b>FAIL</b> bloqueia a publicação do dossiê; <b>WARN</b> exige
+justificativa. Os limiares são os do código (`audit/data_hygiene.py`).</p>
+{table(["Gate", "O que verifica", "Limiar (FAIL / WARN)", "Status atual"], [
+    ["G1 — Colinearidade (VIF)", "Fator de inflação de variância entre covariáveis", "VIF ≤ 5,0 / &gt;3,5", "<b>FAIL</b> (12,99; estáticas MapBiomas)"],
+    ["G2 — Perda de join", "Linhas perdidas ao juntar bases", "≤ 0,1% / &gt;0,01%", "Não computado standalone"],
+    ["G3 — Conservação de capacidade", "Ocupação diária vs. leitos CNES; lacunas de capacidade", "≤ 130% e zero-cap ≤ 0,5%", "<b>FAIL</b> (848%; 1,01% zero-cap)"],
+    ["G4 — Censura à direita", "Queda das 4 últimas semanas vs. mediana de 12", "≤ 25% / &gt;10%", "2024 WARN (11,5%); <b>2025 FAIL</b> (37,9%)"],
+    ["G5 — Diluição MAUP", "Índice bruto vs. índice ponderado por área", "≤ 2,0 / &gt;1,5", "Não computado standalone"],
+    ["G6 — Colisão de grid", "Unidades no mesmo grid/elevação", "≤ 5% (Δ≤250 m)", "Não computado standalone"],
+    ["G7 — Pureza SUTVA", "Choque em doadores de controle", "shock ≤100; cap ≥1", "Não computado standalone"],
+    ["G8 — Rótulos degenerados", "Rótulos de surto sem variância", "&gt;1e-9", "Sem rótulos degenerados"],
+], "small")}
+
+<h3>2.4 Critérios de aceitação e catraca</h3>
+<ul>
+  <li><b>Catraca champion-challenger:</b> um challenger só é promovido se melhorar o MASE
+  além do limiar, mantiver cobertura ≥ 0,80, tiver 0 violações monotônicas e não regredir
+  em métricas secundárias (Pinball P95, ECE).</li>
+  <li><b>Gate ΔR²:</b> challenger que vence no MASE mas tem ΔR² &lt; 0,20 e não supera o
+  campeão é <b>rejeitado</b> — o ganho vem de copiar a âncora, não de prever a mudança.</li>
+  <li><b>Holdout:</b> 2026 lacrado; 2025 é avaliação provisória (truncada em semana ≤44
+  enquanto o G4 estiver FAIL).</li>
+  <li><b>LGPD:</b> agregação na fronteira, supressão de células com n &lt; 5, zero PII.</li>
+</ul>
+
+<h3>2.5 Verificação mecânica e qualidade</h3>
+<table class="small"><thead><tr><th>Verificação</th><th>Comando</th><th>Resultado</th></tr></thead><tbody>
+<tr><td>Lint</td><td><code>ruff check</code></td><td>0 erros</td></tr>
+<tr><td>Tipagem</td><td><code>mypy --strict</code></td><td>0 erros (78 arquivos)</td></tr>
+<tr><td>Testes</td><td><code>pytest -m "not bigquery"</code></td><td><b>250 passed</b> (1 deselegido)</td></tr>
+<tr><td>Cobertura</td><td><code>pytest --cov</code></td><td><b>85%</b> (piso 80%)</td></tr>
+<tr><td>Piso do projeto</td><td><code>check_constraints</code></td><td>130 arquivos conformes</td></tr>
+<tr><td>Dependências</td><td><code>pip-audit</code></td><td>sem vulnerabilidades reportadas</td></tr>
+<tr><td>Reprodutibilidade</td><td><code>uv sync --frozen --dry-run</code></td><td>lock consistente</td></tr>
+</tbody></table>
+<p>Todo run grava <code>run_manifest.json</code> com git SHA, SHA-256 do painel, seed,
+modelos, folds e (desde a v1.9.0) o status do G4.</p>
 </div>
 
 <!-- CAPÍTULO 3 -->

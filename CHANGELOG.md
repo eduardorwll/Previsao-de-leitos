@@ -57,6 +57,11 @@ observados e preditos e emite relatório editorial. Notas completas em
 - Rotas e parâmetros do cliente ANA HidroWeb (`OAUth/v1`, `CodigoDaEstacao`, `TipoFiltroData`,
   `RangeIntervaloDeBusca`).
 
+## [v1.9.1] — 2026-11-30
+
+### Changed
+- **Relatório técnico v1.9.1:** adiciona capítulo de metodologia, definição das métricas, gates G1–G8 (limiares e status), critérios de aceitação e verificação mecânica. Sem mudança de código/modelo (16 páginas).
+
 ## [v1.9.0] — 2026-11-30
 
 ### Changed
