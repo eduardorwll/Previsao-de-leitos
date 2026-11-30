@@ -57,6 +57,11 @@ observados e preditos e emite relatório editorial. Notas completas em
 - Rotas e parâmetros do cliente ANA HidroWeb (`OAUth/v1`, `CodigoDaEstacao`, `TipoFiltroData`,
   `RangeIntervaloDeBusca`).
 
+## [Unreleased]
+
+### Added
+- **Benchmark por ano (F47):** todo run grava `backtest_per_year.csv` (MASE, cobertura, ΔR², fase por ano × candidato). Estudo mostra ranking estável na UTI, mas o ridge vence o campeão em 4/7 anos no respiratório — o agregado esconde heterogeneidade. Uso diagnóstico; seleção permanece no agregado.
+
 ## [v1.9.1] — 2026-11-30
 
 ### Changed

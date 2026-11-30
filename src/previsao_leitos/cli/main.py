@@ -759,6 +759,21 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
     summary_all = pl.concat(summary_frames, how="diagonal_relaxed")
     folds_all.write_csv(run_dir / "backtest_folds.csv")
     summary_all.write_csv(run_dir / "backtest_summary.csv")
+    per_year = (
+        folds_all.filter(pl.col("status") == "ok")
+        .select(
+            [
+                "eval_year",
+                "candidate",
+                "mase_pooled",
+                "coverage_p10_p90",
+                "delta_r2",
+                "peak_abs_weeks",
+            ]
+        )
+        .sort(["eval_year", "mase_pooled"])
+    )
+    per_year.write_csv(run_dir / "backtest_per_year.csv")
 
     # G4 do ano de avaliação mais recente (alerta de censura à direita)
     eval_year = years[-1]
