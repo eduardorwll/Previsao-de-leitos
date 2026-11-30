@@ -13,8 +13,8 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 
 | # | Possibilidade | Por quê (evidência) | Ganho | Custo | Risco | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| A1 | SIVEP-Gripe/SRAG (internações UTI por vírus) | Único sinal causal não testado; oráculo limita MASE a ~−0,4% | **Baixo–Médio (MASE)** · Médio (fase/eventos) | Médio | Lag; viral ≈1,5% da UTI | Solicitado |
-| A2 | Wastewater (SARS-CoV-2/influenza) | Alternativa ao SRAG; granularidade ≠ região de saúde | **Baixo–Médio (MASE)** · Médio (fase) | Médio | Sem série no RS; dilui | Verificar |
+| A1 | SIVEP-Gripe/SRAG (internações UTI por vírus) | Único sinal causal não testado; oráculo limita MASE a ~−0,4% | **Baixo–Médio (MASE)** · Médio (fase/eventos) | Médio | Lag; viral ≈1,5% da UTI | **Aberto (microdados); piloto viável** |
+| A2 | Wastewater (SARS-CoV-2/influenza) | Alternativa ao SRAG; granularidade ≠ região de saúde | **Baixo–Médio (MASE)** · Médio (fase) | Médio | Sem CSV aberto; contato CEVS/UFRGS/Feevale | **Humano; adiar/descartar** |
 | A3 | SINAN leptospirose (onda 2) | Pressiona UTI D+7–30 pós-enchente | Médio | Médio | Subnotificação | Pendente |
 | A4 | Ocupação UTI COVID (2020–22) | Robustez a regime (oráculo −0,4% MASE) | Baixo | Baixo | Só histórico | Opcional |
 | A5 | Vacinação COVID (SI-PNI) | Modificador de regime (onda) | Médio | Médio | Doses vs cobertura | Opcional |
@@ -111,10 +111,10 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 
 ## Síntese
 
-- **Maior valor esperado entre as não testadas (magnitude incerta):** A1 (SIVEP/SRAG) e A2
-  (wastewater). O oráculo limita o ganho de MASE a ~−0,4% na mediana; o ganho plausível está
-  em **fase e eventos durante ondas epidêmicas**, não em acurácia o ano todo (causa viral é
-  ≈1,5% da UTI). Vale um **piloto barato**, não a promessa de grande diferença.
+- **Maior valor esperado entre as não testadas (magnitude incerta):** A1 (SIVEP/SRAG), que é
+  **aberto nos microdados** — piloto viável agora. O oráculo limita o ganho de MASE a ~−0,4% na
+  mediana; o ganho plausível está em **fase e eventos durante ondas epidêmicas**, não em acurácia
+  o ano todo (causa viral ≈1,5% da UTI). A2 (wastewater) exige intervenção humana e fica adiado.
 - **Ganho realista sem dado novo:** B3 (timing do pico) e D2/D3 (eventos + fase como
   gates) — melhoram o resultado **operacional** relatado sem mudar o MASE.
 - **O que já se esgotou:** variantes de árvore (F32/F36/F37), ENSO, temperatura,

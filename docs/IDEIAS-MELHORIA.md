@@ -18,9 +18,10 @@
    para a mudança de UTI (ΔR² exógeno ≈ 0,005).
 3. **Clínico tem sinal exógeno complementar; respiratório tem sinal autorregressivo/sazonal.**
    É onde há espaço para ganho sem dado novo — mas os ganhos são modestos (3–5%).
-4. **A única alavancagem causal ainda não testada está bloqueada:** SIVEP-Gripe/SRAG e, na falta
-   dele, wastewater. Magnitude incerta: o oráculo limita o MASE a ~−0,4% na mediana e a causa
+4. **A única alavancagem causal ainda não testada está aberta nos microdados:** SIVEP-Gripe/SRAG
+   (CSV anonimizado). Magnitude incerta: o oráculo limita o MASE a ~−0,4% na mediana e a causa
    viral é ≈1,5% da UTI; o ganho plausível é em fase/eventos durante ondas, não em acurácia.
+   Wastewater exige intervenção humana e fica adiado.
 
 ---
 
@@ -43,8 +44,8 @@
 
 | # | Ideia | Ganho esperado | Custo | Critério de parada |
 | :--- | :--- | :--- | :--- | :--- |
-| A1 | **SIVEP-Gripe/SRAG** como indicador líder (internações UTI por SRAG/COVID/VSR) | **Incerto**: MASE limitado pelo oráculo (−0,4%); fase/eventos plausível | Médio (ETL + lag) | Piloto RS 2020–21: ganho < 5% ou lag > 2 sem → parar |
-| A2 | **Wastewater** (SARS-CoV-2/influenza) como alternativa ao SIVEP | **Incerto**: mesmo teto; granularidade dilui | Médio | Sem série no RS → descartar |
+| A1 | **SIVEP-Gripe/SRAG** como indicador líder (internações UTI por SRAG/COVID/VSR) | **Incerto**: MASE limitado pelo oráculo (−0,4%); fase/eventos plausível | Médio (ETL + lag) | **Aberto**; piloto RS 2020–21: ganho < 5% ou lag > 2 sem → parar |
+| A2 | **Wastewater** (SARS-CoV-2/influenza) como alternativa ao SIVEP | **Incerto**: mesmo teto; granularidade dilui | Médio | **Humano** (sem CSV aberto) → adiar/descartar |
 | A3 | **Ocupação UTI COVID** (2020–2022) | Robustez, não MASE (oráculo −0,4%) | Baixo-médio | Só se for para V2/regime |
 | A4 | **SINAN leptospirose** (onda 2) | Médio em eventos | Médio | Sem acesso → aguardar |
 | A5 | **Mobilidade/stringência** (2020–22) | Baixo fora de pandemia | Baixo | Não priorizar |
