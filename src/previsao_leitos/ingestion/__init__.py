@@ -46,6 +46,12 @@ from previsao_leitos.ingestion.schemas import (
     validate_sih_delay_triangle_frame,
     validate_sih_external_referral_matrix_frame,
 )
+from previsao_leitos.ingestion.srag_vintage import (
+    NON_UTI_COUNT_COLS,
+    UTI_COUNT_COLS,
+    aggregate_srag_region_weeks,
+    validate_srag_outputs_for_raw_cleanup,
+)
 from previsao_leitos.ingestion.wave2a_clients import (
     CachedPayload,
     HttpFetcher,
@@ -69,7 +75,9 @@ from previsao_leitos.ingestion.wave2b_clients import (
 )
 
 __all__ = [
+    "NON_UTI_COUNT_COLS",
     "UF_CODE_TO_SIGLA",
+    "UTI_COUNT_COLS",
     "AnaHidrowebClient",
     "AnaHidrowebCredentials",
     "AnaStationFetchResult",
@@ -91,6 +99,7 @@ __all__ = [
     "aggregate_regional_weekly_demand",
     "aggregate_sinan_leptospirose_weekly",
     "aggregate_sivep_gripe_weekly",
+    "aggregate_srag_region_weeks",
     "build_cnes_beds_by_specialty_query",
     "build_cnes_teaching_hospitals_query",
     "build_ibge_municipios_query",
@@ -118,5 +127,6 @@ __all__ = [
     "validate_sih_active_census_frame",
     "validate_sih_delay_triangle_frame",
     "validate_sih_external_referral_matrix_frame",
+    "validate_srag_outputs_for_raw_cleanup",
     "write_hive_partitioned",
 ]

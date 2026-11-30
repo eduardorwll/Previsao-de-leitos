@@ -10,7 +10,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from previsao_leitos.cli.main import cli_main
+from previsao_leitos.cli.main import _resolve_panel_path, cli_main
 
 _CHROMIUM = shutil.which("chromium") or shutil.which("chromium-browser") or shutil.which(
     "google-chrome"
@@ -245,3 +245,10 @@ def test_backtest_cli_writes_target_in_per_year_and_summary_metrics(tmp_path: Pa
     assert "target" in per_year.columns
     assert set(per_year["target"].to_list()) == {"uti_adulto", "clinico"}
     assert {"mase_pooled", "xcorr_lag", "event_mae"}.issubset(set(summary.columns))
+
+
+def test_resolve_panel_path_routes_2025_separately_from_2024() -> None:
+    assert _resolve_panel_path(None, (2024,)).name == "rs_modeling_panel_v3.parquet"
+    assert _resolve_panel_path(None, (2019, 2024)).name == "rs_modeling_panel_v3.parquet"
+    assert _resolve_panel_path(None, (2019, 2025)).name == "rs_modeling_panel_v3_2025.parquet"
+    assert _resolve_panel_path("custom/panel.parquet", (2025,)).name == "panel.parquet"

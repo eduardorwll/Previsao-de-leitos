@@ -44,6 +44,7 @@ class IndexedHydroSequenceDataset(Dataset[dict[str, torch.Tensor]]):
         date_col: str = "data",
         sample_mask_col: str | None = None,
         preload_device: str | torch.device | None = None,
+        require_finite_target: bool = True,
     ) -> None:
         if seq_len < 1:
             raise DataContractError(f"seq_len deve ser >= 1 (recebido {seq_len}).")
@@ -71,7 +72,7 @@ class IndexedHydroSequenceDataset(Dataset[dict[str, torch.Tensor]]):
             ]
             meta_cols = [
                 c
-                for c in (entity_col, date_col, "ano_epi", "semana_epi")
+                for c in (entity_col, date_col, "ano_epi", "semana_epi", "target_ano_epi")
                 if c in ordered.columns
             ]
         else:
@@ -83,7 +84,11 @@ class IndexedHydroSequenceDataset(Dataset[dict[str, torch.Tensor]]):
                 date.fromisocalendar(int(y), int(w), 1)
                 for y, w in zip(years, weeks, strict=True)
             ]
-            meta_cols = [entity_col, "ano_epi", "semana_epi"]
+            meta_cols = [
+                c
+                for c in (entity_col, "ano_epi", "semana_epi", "target_ano_epi")
+                if c in ordered.columns
+            ]
 
         self._freq = freq
         self._step_days = step_days
@@ -98,8 +103,8 @@ class IndexedHydroSequenceDataset(Dataset[dict[str, torch.Tensor]]):
             if self._has_enso
             else np.empty((ordered.height, 0), dtype=np.float32)
         )
-        self._y_event = ordered[event_col].to_numpy().astype(np.float32)
-        self._y_sev = ordered[severity_col].to_numpy().astype(np.float32)
+        self._y_event = ordered[event_col].cast(pl.Float32).to_numpy()
+        self._y_sev = ordered[severity_col].cast(pl.Float32).to_numpy()
 
         sample_mask: np.ndarray | None = None
         if sample_mask_col is not None:
@@ -127,8 +132,10 @@ class IndexedHydroSequenceDataset(Dataset[dict[str, torch.Tensor]]):
             if sample_mask is not None and not bool(sample_mask[i]):
                 continue
 
-            has_finite_target = bool(
-                np.isfinite(self._y_event[i]) and np.isfinite(self._y_sev[i])
+            has_finite_target = (
+                bool(np.isfinite(self._y_event[i]) and np.isfinite(self._y_sev[i]))
+                if require_finite_target
+                else True
             )
             has_finite_static = bool(
                 np.isfinite(self._x_ctx[i]).all()
@@ -169,6 +176,11 @@ class IndexedHydroSequenceDataset(Dataset[dict[str, torch.Tensor]]):
     def valid_end_indices(self) -> np.ndarray:
         """Índices das linhas finais correspondentes a cada amostra válida."""
         return self._valid_ends
+
+    @property
+    def valid_y_event(self) -> np.ndarray:
+        """Alvos binários `y_event` alinhados 1-a-1 com cada janela válida."""
+        return self._y_event[self._valid_ends]
 
     @property
     def sample_metadata(self) -> pl.DataFrame:

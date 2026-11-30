@@ -491,6 +491,15 @@ def _run_targets_parallel(
     return finished
 
 
+def _resolve_panel_path(explicit: str | None, eval_years: Sequence[int]) -> Path:
+    """Resolve painel padrão imutável (<=2024 vs 2025) quando `--panel-path` é omitido."""
+    if explicit is not None:
+        return Path(explicit)
+    if any(y >= 2025 for y in eval_years):
+        return Path("data/processed/rs_modeling_panel_v3_2025.parquet")
+    return Path("data/processed/rs_modeling_panel_v3.parquet")
+
+
 def _cmd_benchmark(args: argparse.Namespace) -> int:
     import json
     import os
@@ -510,7 +519,8 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
     from previsao_leitos.demand.registry import resolve_selection
     from previsao_leitos.domain import DataContractError
 
-    panel_path = Path(args.panel_path)
+    panel_path = _resolve_panel_path(args.panel_path, (args.eval_year,))
+    args.panel_path = str(panel_path)
     if not panel_path.exists():
         print(
             f"[erro] painel de modelagem ausente: {panel_path}. "
@@ -699,7 +709,8 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
     from previsao_leitos.demand.modeling import resolve_targets
     from previsao_leitos.demand.registry import resolve_selection
 
-    panel_path = Path(args.panel_path)
+    years = _parse_years(args.folds)
+    panel_path = _resolve_panel_path(args.panel_path, years)
     if not panel_path.exists():
         print(f"[erro] painel de modelagem ausente: {panel_path}")
         return 2
@@ -714,7 +725,6 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
 
     excluded = {name.strip() for name in args.exclude.split(",") if name.strip()}
     selected = [spec.name for spec in resolve_selection(args.models) if spec.name not in excluded]
-    years = _parse_years(args.folds)
     target_selection: str | tuple[str, ...] = args.target
     if isinstance(target_selection, str) and "," in target_selection:
         target_selection = tuple(
@@ -912,7 +922,8 @@ def build_parser() -> argparse.ArgumentParser:
         p_bench.add_argument(
             "--panel-path",
             type=str,
-            default="data/processed/rs_modeling_panel_v3.parquet",
+            default=None,
+            help="Parquet do painel (default: v3 para <=2024, v3_2025 para eval >=2025).",
         )
         p_bench.add_argument("--output-dir", type=str, default="reports/runs")
         p_bench.add_argument("--run-id", type=str, default="")
@@ -968,7 +979,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bt.add_argument(
         "--panel-path",
         type=str,
-        default="data/processed/rs_modeling_panel_v3.parquet",
+        default=None,
+        help="Parquet do painel (default: v3 para <=2024, v3_2025 se folds incluir >=2025).",
     )
     p_bt.add_argument("--output-dir", type=str, default="reports/runs")
     p_bt.add_argument("--run-id", type=str, default="")

@@ -20,12 +20,14 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from torch.utils.data import DataLoader
 
 from previsao_leitos.audit import brier_skill_score, expected_calibration_error
+from previsao_leitos.domain import DataContractError
 from previsao_leitos.geo import build_causal_enso_weekly_features
 from previsao_leitos.hydrology import (
     HydroLightningModule,
     IndexedHydroSequenceDataset,
     TemperatureScaler,
     audit_dataset_autograd_monotonicity,
+    derive_causal_hydro_fold_targets,
     generate_neural_hydro_oof_predictions,
     release_gpu_memory,
     resolve_accelerator,
@@ -38,6 +40,7 @@ from previsao_leitos.ingestion import (
 
 V3_PANEL_PATH = Path("data/processed/rs_painel_semanal_regioes_v3.parquet")
 V2_PANEL_PATH = Path("data/processed/rs_painel_semanal_regioes_v2.parquet")
+HOLDOUT_YEAR = 2026
 
 DYN_COLS = (
     "chuva_sem_mm",
@@ -103,9 +106,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--output-oof",
         type=Path,
-        default=Path("data/processed/rs_f03_hydro_oof_v3.parquet"),
+        default=None,
+        help="Parquet de saída (default automático: v3 para <=2024, v3_<max_year> para >2024).",
     )
     args = parser.parse_args(argv)
+
+    if args.max_year >= HOLDOUT_YEAR:
+        raise DataContractError(
+            f"Acesso bloqueado ao holdout ({HOLDOUT_YEAR}): --max-year={args.max_year}."
+        )
+    default_oof = (
+        Path("data/processed/rs_f03_hydro_oof_v3.parquet")
+        if args.max_year <= 2024
+        else Path(f"data/processed/rs_f03_hydro_oof_v3_{args.max_year}.parquet")
+    )
+    output_oof = args.output_oof if args.output_oof is not None else default_oof
+    if args.max_year > 2024 and output_oof.name == "rs_f03_hydro_oof_v3.parquet":
+        raise DataContractError(
+            "Proibido sobrescrever rs_f03_hydro_oof_v3.parquet (<= 2024) com --max-year > 2024."
+        )
 
     t0 = time.perf_counter()
     req_dev: DeviceRequest = args.device
@@ -147,46 +166,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
 
-    train_raw = panel.filter(pl.col("ano_epi") <= args.train_end_year)
-    ctx_stats = train_raw.group_by("nome_regiao_saude").agg(
-        pl.col("chuva_sem_mm").mean().alias("ctx_rain_mean"),
-        pl.col("chuva_sem_mm").std().fill_null(1.0).alias("ctx_rain_std"),
-    )
-    panel = panel.join(ctx_stats, on="nome_regiao_saude", how="left")
-
-    # Alvo físico ex-ante (t + 2 sem.): excesso de saturação/enchente (>= P90 <= 2022)
-    def _z_stats(col: str) -> tuple[float, float]:
-        mu = float(train_raw.select(pl.col(col).mean()).item())
-        sd = float(train_raw.select(pl.col(col).std()).item() or 1.0)
-        return mu, sd if sd > 1e-8 else 1.0
-
-    m_api, s_api = _z_stats("api_max_sem")
-    m_up, s_up = _z_stats("api_montante_pond")
-    m_rem, s_rem = _z_stats("remanso_lagunar_idx")
-
-    panel = panel.sort(["nome_regiao_saude", "ano_epi", "semana_epi"]).with_columns(
-        (
-            (pl.col("api_max_sem") - m_api) / s_api
-            + (pl.col("api_montante_pond") - m_up) / s_up
-            + 0.5 * (pl.col("remanso_lagunar_idx") - m_rem) / s_rem
-        ).alias("_hydro_sev_t")
-    )
-    sev_p90_train = float(
-        panel.filter(pl.col("ano_epi") <= args.train_end_year)
-        .select(pl.col("_hydro_sev_t").quantile(0.90))
-        .item()
-    )
-    panel = panel.with_columns(
-        pl.col("_hydro_sev_t").shift(-2).over("nome_regiao_saude").alias("y_sev_t2"),
-        pl.col("ano_epi").shift(-2).over("nome_regiao_saude").alias("target_ano_epi"),
-    ).with_columns(
-        (pl.col("y_sev_t2") >= sev_p90_train).cast(pl.Float32).alias("y_event_t2")
-    )
-
     if args.run_oof:
         seeds = tuple(int(s.strip()) for s in args.seeds.split(",") if s.strip())
         oof_panel, oof_rep = generate_neural_hydro_oof_predictions(
-            panel.drop_nulls(subset=["y_event_t2", "y_sev_t2"]),
+            panel,
             entity_col="nome_regiao_saude",
             dyn_cols=DYN_COLS,
             ctx_cols=CTX_COLS,
@@ -207,6 +190,8 @@ def main(argv: list[str] | None = None) -> int:
             if "chuva_montante_multihop" in panel.columns
             else "chuva_montante_pond",
             log_progress=True,
+            derive_targets_per_fold=True,
+            holdout_year=HOLDOUT_YEAR,
         )
         oof_out = oof_panel.select(
             [
@@ -217,14 +202,25 @@ def main(argv: list[str] | None = None) -> int:
                 "severidade_hidro_f03_oof",
             ]
         )
-        args.output_oof.parent.mkdir(parents=True, exist_ok=True)
-        tmp_p = args.output_oof.with_suffix(".parquet.tmp")
+        output_oof.parent.mkdir(parents=True, exist_ok=True)
+        tmp_p = output_oof.with_suffix(".parquet.tmp")
         oof_out.write_parquet(tmp_p)
-        tmp_p.replace(args.output_oof)
-        meta_path = args.output_oof.with_suffix(".report.json")
+        tmp_p.replace(output_oof)
+        meta_path = output_oof.with_suffix(".report.json")
         meta_path.write_text(json.dumps(oof_rep.__dict__, indent=2), encoding="utf-8")
 
-        ev24 = oof_panel.filter(pl.col("ano_epi") == 2024)
+        truth_24 = (
+            derive_causal_hydro_fold_targets(
+                panel.filter(pl.col("ano_epi") <= 2024),
+                fold_train_end_year=2022,
+            )
+            .filter(pl.col("ano_epi") == 2024)
+            .select(["nome_regiao_saude", "ano_epi", "semana_epi", "y_event_t2"])
+            .drop_nulls(subset=["y_event_t2"])
+        )
+        ev24 = oof_out.filter(pl.col("ano_epi") == 2024).join(
+            truth_24, on=["nome_regiao_saude", "ano_epi", "semana_epi"], how="inner"
+        )
         y24 = ev24["y_event_t2"].to_numpy()
         p24 = ev24["prob_enchente_f03_oof"].to_numpy()
         print(
@@ -237,11 +233,15 @@ def main(argv: list[str] | None = None) -> int:
             f"Audit 2024 | ROC-AUC={roc_auc_score(y24, p24):.4f} | "
             f"ECE={expected_calibration_error(y24, p24):.4f} | "
             f"BSS={brier_skill_score(y24, p24):+.4f}\n"
-            f"Salvo em: {args.output_oof}"
+            f"Salvo em: {output_oof}"
         )
         return 0
 
     # Execução single-fit de verificação rápida (Treino <= 2022 | Cal 2023 | Audit 2024)
+    panel = derive_causal_hydro_fold_targets(
+        panel.filter(pl.col("ano_epi") <= 2024),
+        fold_train_end_year=args.train_end_year,
+    )
     L.seed_everything(42, workers=True)
     scale_cols = (*DYN_COLS, *CTX_COLS, *ENSO_COLS)
     train_for_scale = panel.filter(pl.col("target_ano_epi") <= 2022)

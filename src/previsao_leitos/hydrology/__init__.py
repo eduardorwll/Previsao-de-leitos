@@ -12,6 +12,7 @@ from previsao_leitos.hydrology.oof import (
     NeuralHydroOofReport,
     audit_autograd_monotonicity,
     audit_dataset_autograd_monotonicity,
+    derive_causal_hydro_fold_targets,
     generate_causal_hydro_oof_predictions,
     generate_neural_hydro_oof_predictions,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "TemperatureScaler",
     "audit_autograd_monotonicity",
     "audit_dataset_autograd_monotonicity",
+    "derive_causal_hydro_fold_targets",
     "generate_causal_hydro_oof_predictions",
     "generate_neural_hydro_oof_predictions",
     "release_gpu_memory",

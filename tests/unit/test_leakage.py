@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 
@@ -38,6 +39,17 @@ from previsao_leitos.domain import DataContractError
 from previsao_leitos.geo.enso_teleconnections import (
     build_causal_enso_weekly_features,
     parse_noaa_oni_table,
+)
+from previsao_leitos.hydrology.oof import (
+    derive_causal_hydro_fold_targets,
+    generate_causal_hydro_oof_predictions,
+    generate_neural_hydro_oof_predictions,
+)
+from previsao_leitos.ingestion.srag_vintage import (
+    NON_UTI_COUNT_COLS,
+    UTI_COUNT_COLS,
+    aggregate_srag_region_weeks,
+    validate_srag_outputs_for_raw_cleanup,
 )
 
 
@@ -86,13 +98,59 @@ def _synthetic_panel(
     return pl.DataFrame(rows)
 
 
-def _load_run_surge_timing_module() -> ModuleType:
-    path = Path(__file__).resolve().parents[2] / "scripts" / "run_surge_timing.py"
-    spec = importlib.util.spec_from_file_location("run_surge_timing_script", path)
+def _load_script_module(script_name: str, module_name: str) -> ModuleType:
+    path = Path(__file__).resolve().parents[2] / "scripts" / script_name
+    spec = importlib.util.spec_from_file_location(module_name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _load_run_surge_timing_module() -> ModuleType:
+    return _load_script_module("run_surge_timing.py", "run_surge_timing_script")
+
+
+def _synthetic_hydro_panel(
+    years: tuple[int, ...] = (2019, 2020, 2021, 2022, 2023, 2024, 2025),
+    n_regions: int = 2,
+    n_weeks: int = 52,
+) -> pl.DataFrame:
+    rng = np.random.default_rng(123)
+    rows: list[dict[str, object]] = []
+    for i in range(n_regions):
+        ent = f"R{i}"
+        for yr in years:
+            for wk in range(1, n_weeks + 1):
+                rain = float(rng.gamma(2.0, 25.0))
+                api = float(rain * 0.6 + 15.0 * np.sin(2.0 * np.pi * wk / 52.0) + 20.0)
+                up_api = float(api * 1.1)
+                remanso = float(0.2 + 0.5 * (wk in (18, 19, 20)))
+                rows.append(
+                    {
+                        "nome_regiao_saude": ent,
+                        "ano_epi": yr,
+                        "semana_epi": wk,
+                        "chuva_sem_mm": rain,
+                        "chuva_montante_pond": rain * 1.1,
+                        "chuva_montante_multihop": rain * 1.1,
+                        "api_max_sem": api,
+                        "api_montante_pond": up_api,
+                        "remanso_lagunar_idx": remanso,
+                        "umidade_solo_sem": 0.35,
+                        "temp_media_sem_c": 20.0,
+                        "week_sin": float(np.sin(2.0 * np.pi * wk / 52.0)),
+                        "week_cos": float(np.cos(2.0 * np.pi * wk / 52.0)),
+                        "el_nino_intensity": 1.2 if yr >= 2023 else -0.3,
+                        "oni_c_lag4": 1.2 if yr >= 2023 else -0.3,
+                        "frac_urbano": 0.5 + 0.1 * i,
+                        "frac_banhado_agua": 0.1,
+                        "frac_area_polder_regiao": 0.05,
+                        "indice_aterro_varzea": 0.1 * i,
+                        "frac_floresta": 0.3 - 0.05 * i,
+                    }
+                )
+    return pl.DataFrame(rows)
 
 
 def test_c09_attach_capacity_respects_train_end_year_and_blocks_future_leak() -> None:
@@ -429,3 +487,410 @@ def test_c09_scorecard_has_no_dummy_constants_and_uses_basin_bootstrap() -> None
     )
     assert np.isfinite(float(str(ev_with_basin["mase_ci95_low"])))
     assert np.isfinite(float(str(ev_no_basin["mase_ci95_low"])))
+
+
+def test_c09_derive_causal_hydro_fold_targets_ignores_future_years() -> None:
+    panel = _synthetic_hydro_panel(years=(2020, 2021, 2022, 2023, 2024))
+    pert = panel.with_columns(
+        [
+            pl.when(pl.col("ano_epi") >= 2023)
+            .then(pl.col(c) * 100.0 + 500.0)
+            .otherwise(pl.col(c))
+            .alias(c)
+            for c in ("chuva_sem_mm", "api_max_sem", "api_montante_pond", "remanso_lagunar_idx")
+        ]
+    )
+
+    out_a = derive_causal_hydro_fold_targets(panel, fold_train_end_year=2022)
+    out_b = derive_causal_hydro_fold_targets(pert, fold_train_end_year=2022)
+
+    cols = ["ctx_rain_mean", "ctx_rain_std", "y_sev_t2", "y_event_t2"]
+    sub_a = out_a.filter(pl.col("target_ano_epi") <= 2022).select(cols)
+    sub_b = out_b.filter(pl.col("target_ano_epi") <= 2022).select(cols)
+    assert sub_a.height > 0
+    assert sub_a.equals(sub_b)
+
+
+def test_c09_f03_neural_oof_per_fold_isolation_and_target_year_boundary() -> None:
+    panel = _synthetic_hydro_panel(years=(2019, 2020, 2021, 2022, 2023, 2024, 2025))
+    kw: dict[str, object] = {
+        "entity_col": "nome_regiao_saude",
+        "dyn_cols": ("chuva_sem_mm", "api_max_sem", "week_sin", "week_cos"),
+        "ctx_cols": ("ctx_rain_mean", "ctx_rain_std"),
+        "enso_cols": ("el_nino_intensity", "oni_c_lag4"),
+        "mono_pos_cols": ("frac_urbano", "indice_aterro_varzea"),
+        "mono_neg_cols": ("frac_floresta",),
+        "event_col": "y_event_t2",
+        "severity_col": "y_sev_t2",
+        "seq_len": 4,
+        "max_epochs": 1,
+        "batch_size": 64,
+        "hidden_dim": 8,
+        "num_heads": 2,
+        "seeds": (42,),
+        "requested_device": "cpu",
+        "derive_targets_per_fold": True,
+    }
+
+    oof_base, _ = generate_neural_hydro_oof_predictions(panel, **kw)  # type: ignore[arg-type]
+
+    # (a) Perturbar 2023+ não pode alterar OOF <= 2022 (pega ctx, z_stats, P90 e TemperatureScaler)
+    pert_2023_plus = panel.with_columns(
+        [
+            pl.when(pl.col("ano_epi") >= 2023)
+            .then(pl.col(c) * 100.0 + 500.0)
+            .otherwise(pl.col(c))
+            .alias(c)
+            for c in ("chuva_sem_mm", "api_max_sem", "api_montante_pond", "remanso_lagunar_idx")
+        ]
+    )
+    oof_pert, _ = generate_neural_hydro_oof_predictions(
+        pert_2023_plus, **kw  # type: ignore[arg-type]
+    )
+    cols = [
+        "nome_regiao_saude",
+        "ano_epi",
+        "semana_epi",
+        "prob_enchente_f03_oof",
+        "severidade_hidro_f03_oof",
+    ]
+    assert (
+        oof_base.filter(pl.col("ano_epi") <= 2022)
+        .select(cols)
+        .equals(oof_pert.filter(pl.col("ano_epi") <= 2022).select(cols))
+    )
+
+    # (b) Perturbar (2022, w1) não pode alterar (2022, w>=20) via fit_raw/cal_raw (<= 2021)
+    #     e perturbar (2023, w1) não pode alterar (2023, w>=20) via cal_raw (target_ano_epi <= 2022)
+    pert_22_w1 = panel.with_columns(
+        pl.when((pl.col("ano_epi") == 2022) & (pl.col("semana_epi") == 1))
+        .then(pl.col("api_max_sem") * 50.0 + 5000.0)
+        .otherwise(pl.col("api_max_sem"))
+        .alias("api_max_sem")
+    )
+    oof_22_w1, _ = generate_neural_hydro_oof_predictions(
+        pert_22_w1, **kw  # type: ignore[arg-type]
+    )
+    pert_23_w1 = panel.with_columns(
+        pl.when((pl.col("ano_epi") == 2023) & (pl.col("semana_epi") == 1))
+        .then(pl.col("api_max_sem") * 50.0 + 5000.0)
+        .otherwise(pl.col("api_max_sem"))
+        .alias("api_max_sem")
+    )
+    oof_23_w1, _ = generate_neural_hydro_oof_predictions(
+        pert_23_w1, **kw  # type: ignore[arg-type]
+    )
+    late_22_a = oof_base.filter((pl.col("ano_epi") == 2022) & (pl.col("semana_epi") >= 20)).select(
+        cols
+    )
+    late_22_b = oof_22_w1.filter((pl.col("ano_epi") == 2022) & (pl.col("semana_epi") >= 20)).select(
+        cols
+    )
+    late_23_a = oof_base.filter((pl.col("ano_epi") == 2023) & (pl.col("semana_epi") >= 20)).select(
+        cols
+    )
+    late_23_c = oof_23_w1.filter((pl.col("ano_epi") == 2023) & (pl.col("semana_epi") >= 20)).select(
+        cols
+    )
+    assert late_22_a.height > 0 and late_23_a.height > 0
+    assert late_22_a.equals(late_22_b)
+    assert late_23_a.equals(late_23_c)
+
+
+def test_c09_f03_neural_oof_2024_invariance_completeness_and_holdout_guard() -> None:
+    panel_25 = _synthetic_hydro_panel(years=(2020, 2021, 2022, 2023, 2024, 2025))
+    panel_24 = panel_25.filter(pl.col("ano_epi") <= 2024)
+    kw: dict[str, object] = {
+        "entity_col": "nome_regiao_saude",
+        "dyn_cols": ("chuva_sem_mm", "api_max_sem", "week_sin", "week_cos"),
+        "ctx_cols": ("ctx_rain_mean", "ctx_rain_std"),
+        "enso_cols": ("el_nino_intensity", "oni_c_lag4"),
+        "mono_pos_cols": ("frac_urbano", "indice_aterro_varzea"),
+        "mono_neg_cols": ("frac_floresta",),
+        "event_col": "y_event_t2",
+        "severity_col": "y_sev_t2",
+        "seq_len": 4,
+        "max_epochs": 1,
+        "batch_size": 64,
+        "hidden_dim": 8,
+        "num_heads": 2,
+        "seeds": (42,),
+        "requested_device": "cpu",
+        "derive_targets_per_fold": True,
+    }
+
+    oof_24, _ = generate_neural_hydro_oof_predictions(panel_24, **kw)  # type: ignore[arg-type]
+    oof_25, _ = generate_neural_hydro_oof_predictions(panel_25, **kw)  # type: ignore[arg-type]
+    cols = [
+        "nome_regiao_saude",
+        "ano_epi",
+        "semana_epi",
+        "prob_enchente_f03_oof",
+        "severidade_hidro_f03_oof",
+    ]
+    assert oof_24.filter(pl.col("ano_epi") == 2024).height == 2 * 52
+    assert oof_25.filter(pl.col("ano_epi") <= 2024).select(cols).equals(oof_24.select(cols))
+
+    pert_24 = panel_25.with_columns(
+        pl.when(pl.col("ano_epi") == 2024)
+        .then(pl.col("api_max_sem") * 20.0 + 1000.0)
+        .otherwise(pl.col("api_max_sem"))
+        .alias("api_max_sem")
+    )
+    oof_pert24, _ = generate_neural_hydro_oof_predictions(
+        pert_24, **kw  # type: ignore[arg-type]
+    )
+    assert (
+        oof_25.filter(pl.col("ano_epi") <= 2023)
+        .select(cols)
+        .equals(oof_pert24.filter(pl.col("ano_epi") <= 2023).select(cols))
+    )
+
+    panel_26 = _synthetic_hydro_panel(years=(2020, 2021, 2022, 2023, 2024, 2025, 2026), n_weeks=10)
+    with pytest.raises(DataContractError, match="holdout"):
+        generate_neural_hydro_oof_predictions(panel_26, **kw)  # type: ignore[arg-type]
+
+
+def test_c09_f03_linear_oof_per_fold_calibration_target_year_and_holdout() -> None:
+    rng = np.random.default_rng(19)
+    rows: list[dict[str, object]] = []
+    for yr in (2020, 2021, 2022, 2023, 2024, 2025):
+        for wk in range(1, 53):
+            rain = float(rng.gamma(2.0, 20.0))
+            ev = 1.0 if rain > 45.0 else 0.0
+            sev = max(0.0, (rain - 25.0) / 30.0)
+            target_yr = yr if wk <= 50 else yr + 1
+            rows.append(
+                {
+                    "nome_regiao_saude": "R10",
+                    "ano_epi": yr,
+                    "semana_epi": wk,
+                    "target_ano_epi": target_yr,
+                    "chuva": rain,
+                    "api": rain * 0.7,
+                    "y_ev": ev,
+                    "y_sev": sev,
+                }
+            )
+    df = pl.DataFrame(rows)
+    oof_base = generate_causal_hydro_oof_predictions(
+        df, feature_cols=("chuva", "api"), event_col="y_ev", severity_col="y_sev"
+    )
+    df_pert23 = df.with_columns(
+        pl.when(pl.col("ano_epi") == 2023)
+        .then(pl.lit(1.0))
+        .otherwise(pl.col("y_ev"))
+        .alias("y_ev")
+    )
+    oof_p23 = generate_causal_hydro_oof_predictions(
+        df_pert23, feature_cols=("chuva", "api"), event_col="y_ev", severity_col="y_sev"
+    )
+    assert oof_base.filter(pl.col("ano_epi") <= 2022).equals(
+        oof_p23.filter(pl.col("ano_epi") <= 2022)
+    )
+
+    df_pert25 = df.with_columns(
+        pl.when(pl.col("ano_epi") == 2025)
+        .then(pl.col("chuva") * 50.0)
+        .otherwise(pl.col("chuva"))
+        .alias("chuva")
+    )
+    oof_p25 = generate_causal_hydro_oof_predictions(
+        df_pert25, feature_cols=("chuva", "api"), event_col="y_ev", severity_col="y_sev"
+    )
+    assert oof_base.filter(pl.col("ano_epi") <= 2024).equals(
+        oof_p25.filter(pl.col("ano_epi") <= 2024)
+    )
+
+    df_26 = pl.concat(
+        [
+            df,
+            pl.DataFrame(
+                {
+                    "nome_regiao_saude": ["R10"],
+                    "ano_epi": [2026],
+                    "semana_epi": [1],
+                    "target_ano_epi": [2026],
+                    "chuva": [10.0],
+                    "api": [7.0],
+                    "y_ev": [0.0],
+                    "y_sev": [0.0],
+                }
+            ),
+        ]
+    )
+    with pytest.raises(DataContractError, match="holdout"):
+        generate_causal_hydro_oof_predictions(
+            df_26, feature_cols=("chuva", "api"), event_col="y_ev", severity_col="y_sev"
+        )
+
+
+def test_c09_build_modeling_panel_blocks_historical_overwrite_and_incomplete_oof(
+    tmp_path: Path,
+) -> None:
+    mod = _load_script_module("build_rs_modeling_panel.py", "build_rs_modeling_panel_script")
+
+    oof_24, out_24 = mod.resolve_panel_io_paths(2024)
+    assert oof_24.name == "rs_f03_hydro_oof_v3.parquet"
+    assert out_24.name == "rs_modeling_panel_v3.parquet"
+
+    oof_25, out_25 = mod.resolve_panel_io_paths(2025)
+    assert oof_25.name == "rs_f03_hydro_oof_v3_2025.parquet"
+    assert out_25.name == "rs_modeling_panel_v3_2025.parquet"
+
+    with pytest.raises(ValueError, match="imutável"):
+        mod.resolve_panel_io_paths(2025, out_path="data/processed/rs_modeling_panel_v3.parquet")
+
+    with pytest.raises(ValueError, match="holdout"):
+        mod.resolve_panel_io_paths(2026)
+
+    panel_25 = _synthetic_panel(years=(2023, 2024, 2025), n_regions=2)
+    panel_p = tmp_path / "panel_v3.parquet"
+    panel_25.write_parquet(panel_p)
+
+    oof_short = panel_25.filter(pl.col("ano_epi") <= 2024).select(
+        [
+            "nome_regiao_saude",
+            "ano_epi",
+            "semana_epi",
+            "prob_enchente_f03_oof",
+            "severidade_hidro_f03_oof",
+        ]
+    )
+    oof_p = tmp_path / "oof_24.parquet"
+    oof_short.write_parquet(oof_p)
+
+    with pytest.raises(ValueError, match="insuficiente"):
+        mod.build_modeling_panel(panel_path=panel_p, oof_path=oof_p, max_year=2025)
+
+
+def test_c09_srag_iso_calendar_and_vintage_dt_digita_causality(tmp_path: Path) -> None:
+    ibge = pl.DataFrame(
+        {
+            "id_municipio": ["4314902", "4305108", "4316907"],
+            "id_regiao_saude": ["43001", "43002", "43003"],
+        }
+    )
+    # 2024-12-30 -> ISO 2025-W01 (domingo 2025-01-05)
+    # 2020-12-31 & 2021-01-01 -> ISO 2020-W53 (domingo 2021-01-03)
+    # 2025-11-10 -> ISO 2025-W46 (> 44, deve ser truncada)
+    # 2026-01-05 -> ISO 2026-W02 (proibida, deve ser excluída)
+    base_rows: list[dict[str, object]] = []
+    for _ in range(6):
+        base_rows.append(
+            {
+                "DT_SIN_PRI": date(2024, 12, 30),
+                "DT_DIGITA": date(2025, 1, 4),  # d0 (<= 2025-01-05)
+                "UTI": "2",
+                "CO_MUN_RES": "431490",
+                "CLASSI_FIN": 5,
+            }
+        )
+    for _ in range(5):
+        base_rows.append(
+            {
+                "DT_SIN_PRI": date(2020, 12, 31),
+                "DT_DIGITA": date(2021, 1, 10),  # d1 (<= 2021-01-10 = 2021-01-03 + 7d)
+                "UTI": "1",
+                "CO_MUN_RES": "430510",
+                "CLASSI_FIN": 2,
+            }
+        )
+    for _ in range(3):
+        # Pequena célula (n=3 < 5) em não-UTI 2021-W01 na região 43001 -> deve ser suprimida!
+        base_rows.append(
+            {
+                "DT_SIN_PRI": date(2021, 1, 4),
+                "DT_DIGITA": date(2021, 1, 8),
+                "UTI": "2",
+                "CO_MUN_RES": "431490",
+                "CLASSI_FIN": 1,
+            }
+        )
+    # Linhas proibidas: 2025-W46 e 2026-W02
+    for d_bad in (date(2025, 11, 10), date(2026, 1, 5)):
+        base_rows.append(
+            {
+                "DT_SIN_PRI": d_bad,
+                "DT_DIGITA": d_bad,
+                "UTI": "2",
+                "CO_MUN_RES": "431490",
+                "CLASSI_FIN": 5,
+            }
+        )
+    df_base = pl.DataFrame(base_rows)
+
+    # Perturbação tardia: notificações de 2024-12-30 digitadas após 14 dias (> d1 = 2025-01-12)
+    late_rows = pl.DataFrame(
+        [
+            {
+                "DT_SIN_PRI": date(2024, 12, 30),
+                "DT_DIGITA": date(2025, 1, 20),  # entra só em d3/d4/final, nunca em d0/d1
+                "UTI": "2",
+                "CO_MUN_RES": "431490",
+                "CLASSI_FIN": 5,
+            }
+            for _ in range(7)
+        ]
+    )
+    df_pert = pl.concat([df_base, late_rows])
+
+    uti_a, non_uti_a, _ = aggregate_srag_region_weeks([df_base], ibge, max_year=2025)
+    uti_b, non_uti_b, _ = aggregate_srag_region_weeks([df_pert], ibge, max_year=2025)
+
+    # Zero 2026 e 2025 truncado em <= 44
+    assert int(non_uti_a["ano_epi"].max()) == 2025
+    assert int(non_uti_a.filter(pl.col("ano_epi") == 2025)["semana_epi"].max()) <= 44
+    assert int(uti_a.filter(pl.col("ano_epi") == 2025)["semana_epi"].max()) <= 44
+
+    # 2020-12-31 foi para ano_epi=2020, semana_epi=53 (não 2021!)
+    w53 = uti_a.filter(
+        (pl.col("id_regiao_saude") == "43002")
+        & (pl.col("ano_epi") == 2020)
+        & (pl.col("semana_epi") == 53)
+    )
+    assert w53["srag_uti_adm"].item() == 5
+
+    # Causalidade vintage: d0 e d1 em 2025-W01 são idênticos após adicionar d3 tardio
+    w1_a = non_uti_a.filter(
+        (pl.col("id_regiao_saude") == "43001")
+        & (pl.col("ano_epi") == 2025)
+        & (pl.col("semana_epi") == 1)
+    )
+    w1_b = non_uti_b.filter(
+        (pl.col("id_regiao_saude") == "43001")
+        & (pl.col("ano_epi") == 2025)
+        & (pl.col("semana_epi") == 1)
+    )
+    assert w1_a["srag_non_uti_d0"].item() == 6
+    assert w1_a["srag_non_uti_d1"].item() == 6
+    assert w1_b["srag_non_uti_d0"].item() == 6
+    assert w1_b["srag_non_uti_d1"].item() == 6
+    assert w1_b["srag_non_uti_final"].item() == 13
+
+    # LGPD: zero células 0 < n < 5, zeros verdadeiros preservados, e pequena célula (n=3) suprimida
+    for df_chk, cols in ((uti_b, UTI_COUNT_COLS), (non_uti_b, NON_UTI_COUNT_COLS)):
+        for col in cols:
+            bad = df_chk.filter(pl.col(col).is_not_null() & (pl.col(col) > 0) & (pl.col(col) < 5))
+            assert bad.is_empty(), f"Célula 0<n<5 em {col}"
+    w1_21 = non_uti_a.filter(
+        (pl.col("id_regiao_saude") == "43001")
+        & (pl.col("ano_epi") == 2021)
+        & (pl.col("semana_epi") == 1)
+    )
+    assert w1_21["srag_non_uti_final"].item() is None
+    w2_21 = non_uti_a.filter(
+        (pl.col("id_regiao_saude") == "43003")
+        & (pl.col("ano_epi") == 2021)
+        & (pl.col("semana_epi") == 2)
+    )
+    assert w2_21["srag_non_uti_final"].item() == 0
+
+    uti_p = tmp_path / "uti.parquet"
+    non_uti_p = tmp_path / "non_uti.parquet"
+    uti_b.write_parquet(uti_p)
+    non_uti_b.write_parquet(non_uti_p)
+    validate_srag_outputs_for_raw_cleanup(uti_p, non_uti_p)
+
+    with pytest.raises(DataContractError, match="holdout"):
+        aggregate_srag_region_weeks([df_base], ibge, max_year=2026)

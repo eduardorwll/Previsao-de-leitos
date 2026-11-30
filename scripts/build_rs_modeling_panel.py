@@ -1,8 +1,8 @@
 """Monta o painel de modelagem do RS (v3 + OOF F03.1 + ENSO + capacidade CNES).
 
-Grava `data/processed/rs_modeling_panel_v3.parquet` com **apenas anos <= 2024**,
-deixando o holdout (`2025`) fisicamente fora do arquivo. O benchmark, a CLI e os
-relatórios consomem esse artefato, evitando rede e re-treino de hidrologia.
+Grava `data/processed/rs_modeling_panel_v3.parquet` com **apenas anos <= 2024**
+(histórico imutável), e `data/processed/rs_modeling_panel_v3_2025.parquet` para
+a avaliação provisória de `2025` (`holdout_year = 2026`, ADR-0011 Opção A).
 
 Fronteira obrigatória: Not for patient care or live clinical use.
 """
@@ -41,12 +41,50 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def resolve_panel_io_paths(
+    max_year: int,
+    *,
+    oof_path: str | Path | None = None,
+    out_path: str | Path | None = None,
+    holdout_year: int = _HOLDOUT_YEAR,
+) -> tuple[Path, Path]:
+    """Resolve caminhos mantendo `rs_modeling_panel_v3.parquet` imutável em <= 2024."""
+    if max_year >= holdout_year:
+        raise ValueError(
+            f"max_year={max_year} atinge o holdout {holdout_year}; use <= {holdout_year - 1}."
+        )
+    resolved_oof = (
+        Path(oof_path)
+        if oof_path is not None
+        else (
+            DATA_PROCESSED / "rs_f03_hydro_oof_v3.parquet"
+            if max_year <= 2024
+            else DATA_PROCESSED / f"rs_f03_hydro_oof_v3_{max_year}.parquet"
+        )
+    )
+    resolved_out = (
+        Path(out_path)
+        if out_path is not None
+        else (
+            DATA_PROCESSED / "rs_modeling_panel_v3.parquet"
+            if max_year <= 2024
+            else DATA_PROCESSED / f"rs_modeling_panel_v3_{max_year}.parquet"
+        )
+    )
+    if resolved_out.name == "rs_modeling_panel_v3.parquet" and max_year > 2024:
+        raise ValueError(
+            "Proibido sobrescrever o painel histórico imutável rs_modeling_panel_v3.parquet "
+            f"com max_year={max_year} > 2024."
+        )
+    return resolved_oof, resolved_out
+
+
 def build_modeling_panel(
     *,
     panel_path: Path,
     oof_path: Path,
     enso_cache_dir: Path = DATA_RAW / "wave2a",
-    max_year: int = 2025,
+    max_year: int = 2024,
     holdout_year: int = _HOLDOUT_YEAR,
 ) -> pl.DataFrame:
     """Combina painel v3, OOF hidrológico e ENSO sem jamais carregar o holdout."""
@@ -58,15 +96,28 @@ def build_modeling_panel(
         raise FileNotFoundError(f"Painel v3 ausente: {panel_path}")
     if not oof_path.exists():
         raise FileNotFoundError(
-            f"OOF hidrológico ausente: {oof_path}. Rode a Task 1.2.2 antes do benchmark."
+            f"OOF hidrológico ausente: {oof_path}. "
+            "Rode `scripts/run_rs_f03_hydrology.py --run-oof`."
         )
 
     panel = pl.read_parquet(panel_path).filter(pl.col("ano_epi") <= max_year)
+    if panel.is_empty() or int(panel["ano_epi"].max()) < max_year:
+        obs_max = panel["ano_epi"].max() if not panel.is_empty() else "vazio"
+        raise ValueError(
+            f"Painel {panel_path} cobre apenas até {obs_max}, "
+            f"insuficiente para max_year={max_year}."
+        )
     missing = [col for col in _REQUIRED_PANEL_COLS if col not in panel.columns]
     if missing:
         raise ValueError(f"Painel v3 sem colunas obrigatórias: {sorted(missing)}")
 
     oof = pl.read_parquet(oof_path).filter(pl.col("ano_epi") <= max_year)
+    if oof.is_empty() or int(oof["ano_epi"].max()) < max_year:
+        oof_max = oof["ano_epi"].max() if not oof.is_empty() else "vazio"
+        raise ValueError(
+            f"OOF hidrológico {oof_path} cobre apenas até {oof_max}, "
+            f"insuficiente para max_year={max_year}."
+        )
     panel = panel.join(
         oof.select(
             [
@@ -100,33 +151,44 @@ def build_modeling_panel(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Monta o painel de modelagem do RS (<= 2025).")
+    parser = argparse.ArgumentParser(
+        description="Monta o painel de modelagem imutável do RS (<=2024 ou 2025)."
+    )
     parser.add_argument(
         "--panel-path", default=str(DATA_PROCESSED / "rs_painel_semanal_regioes_v3.parquet")
     )
     parser.add_argument(
-        "--oof-path", default=str(DATA_PROCESSED / "rs_f03_hydro_oof_v3.parquet")
+        "--oof-path",
+        default=None,
+        help="Parquet OOF F03.1 (default automático por --max-year).",
     )
     parser.add_argument(
-        "--out", default=str(DATA_PROCESSED / "rs_modeling_panel_v3.parquet")
+        "--out",
+        default=None,
+        help="Parquet de saída (default automático: v3 para <=2024, v3_<max_year> para >2024).",
     )
-    parser.add_argument("--max-year", type=int, default=2025)
+    parser.add_argument("--max-year", type=int, default=2024)
     parser.add_argument(
         "--holdout-year",
         type=int,
         default=_HOLDOUT_YEAR,
-        help="Ano lacrado. Use 2026 para incluir 2025 na avaliação (transição F46).",
+        help="Ano lacrado (2026 por ADR-0011 Opção A).",
     )
     args = parser.parse_args(argv)
 
     panel_path = Path(args.panel_path)
+    oof_path, out_path = resolve_panel_io_paths(
+        args.max_year,
+        oof_path=args.oof_path,
+        out_path=args.out,
+        holdout_year=args.holdout_year,
+    )
     panel = build_modeling_panel(
         panel_path=panel_path,
-        oof_path=Path(args.oof_path),
+        oof_path=oof_path,
         max_year=args.max_year,
         holdout_year=args.holdout_year,
     )
-    out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     panel.write_parquet(out_path)
 
@@ -138,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         "years": [int(v) for v in sorted(panel["ano_epi"].unique().to_list())],
         "inputs": {
             "panel_v3_sha256": _sha256(panel_path),
-            "oof_sha256": _sha256(Path(args.oof_path)),
+            "oof_sha256": _sha256(oof_path),
         },
         "holdout_policy": f"max_year={args.max_year} < {args.holdout_year}",
         "disclaimer": "Not for patient care or live clinical use.",

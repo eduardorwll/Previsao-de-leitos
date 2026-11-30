@@ -31,7 +31,9 @@ run constraints uv run --no-sync python scripts/check_constraints.py
 run pip_audit   uv run --no-sync pip-audit
 run uv_frozen   uv sync --frozen --dry-run
 run hygiene     uv run --no-sync python scripts/run_hygiene_rs.py --max-year 2024
+run hygiene25   uv run --no-sync python scripts/run_hygiene_rs.py --max-year 2025
 run backtest    uv run --no-sync previsao-leitos backtest \
+  --panel-path data/processed/rs_modeling_panel_v3_2025.parquet \
   --target uti_adulto --folds 2024-2025 --allow-holdout --eval-max-week 44 \
   --models gbdt_agaci,persistencia --no-report --run-id audit_smoke
 
