@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **2025 provisório (F46):** `backtest --eval-max-week 44` e G4 no manifesto (`g4_alert`). Nowcast Chain-Ladder da cauda testado e **não aprovado**: corrige internações, não diárias (UTI corrigida 0,989 vs truncada 0,965).
 - **OOF F03 para 2025 regenerado:** script parametrizado; 14 folds, 0% violação; painel 2025 com features completas. Avaliação fiel: UTI MASE 0,982 / ΔR² 0,019; com a cauda censurada (G4 37,9%) excluída, MASE 0,965 / ΔR² 0,078. 2025 é provisório até o SIH fechar.
 - **Transição para 2025 (ADR-0011):** builder aceita `--max-year 2025 --holdout-year 2026`; painel 2025 gerado (25.020 linhas). Avaliação-ponte 2025 (sem OOF F03): MASE 0,983/0,954/0,854, ΔR² UTI 0,011 — não promovível. Pré-requisito: regenerar o OOF hidrológico para 2025.
 - **A16 SINAN bloqueado no ambiente:** FTP DATASUS sem resposta e TABNET não aceita consulta programática.

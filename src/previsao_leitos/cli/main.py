@@ -732,6 +732,8 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
             admissions_momentum=args.admissions_momentum,
             capacity_basis=args.capacity_basis,
             capacity_fallback=args.capacity_fallback,
+            eval_max_week=args.eval_max_week,
+            allow_holdout=args.allow_holdout,
             run_id=run_id,
         )
         fold_frames.append(result.fold_metrics.with_columns(pl.lit(spec.key).alias("target")))
@@ -758,6 +760,18 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
     folds_all.write_csv(run_dir / "backtest_folds.csv")
     summary_all.write_csv(run_dir / "backtest_summary.csv")
 
+    # G4 do ano de avaliação mais recente (alerta de censura à direita)
+    eval_year = years[-1]
+    tcol = targets[0].column
+    g4_series = (
+        panel.filter(pl.col("ano_epi") == eval_year)
+        .with_columns((pl.col("ano_epi") * 100 + pl.col("semana_epi")).alias("_t"))
+        .group_by("_t")
+        .agg(pl.col(tcol).sum().alias(tcol))
+        .sort("_t")
+    )
+    g4 = check_g4_right_censoring(g4_series, time_col="_t", value_col=tcol)
+
     manifest = {
         "run_id": run_id,
         "generated_at_utc": datetime.now(UTC).isoformat(),
@@ -772,6 +786,13 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
         "panel_path": str(panel_path),
         "panel_sha256": sha256_of(panel_path),
         "elapsed_seconds": round(time.perf_counter() - start, 2),
+        "eval_max_week": args.eval_max_week,
+        "g4_right_censoring": {
+            "eval_year": eval_year,
+            "status": g4.status,
+            "observed_pct": g4.observed_value,
+        },
+        "g4_alert": g4.status == "FAIL",
         "holdout_policy": "folds <= 2024; 2025/2026 reservados ao M2",
         "disclaimer": "Not for patient care or live clinical use",
     }
@@ -950,6 +971,13 @@ def build_parser() -> argparse.ArgumentParser:
             "'existing' só existe para alvos UTI."
         ),
     )
+    p_bt.add_argument(
+        "--eval-max-week",
+        type=int,
+        default=None,
+        help="Trunca a avaliação na semana N (ex.: 44) para excluir cauda censurada.",
+    )
+    p_bt.add_argument("--allow-holdout", action="store_true", default=False)
     p_bt.add_argument("--no-report", action="store_true", default=False)
     p_bt.add_argument("--no-mirror-downloads", action="store_true", default=False)
 

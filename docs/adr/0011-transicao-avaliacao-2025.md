@@ -23,6 +23,15 @@
   totalmente fechado; o gate G4 deve ser reavaliado.
 - Atualizar os testes que assumem holdout 2025 quando o default for promovido.
 
+## Critério de "2025 provisório"
+
+- **Resultado publicado:** avaliação 2025 **truncada em `semana ≤ 44`** (`--eval-max-week 44`),
+  com `g4_right_censoring` e `g4_alert` no `run_manifest.json`.
+- **Promoção do default** (2025 avaliação / 2026 holdout): condicionada a **G4 ≤ 10%**
+  (SIH fechado) e avaliação sem truncamento.
+- **Nowcast da cauda:** testado com Chain-Ladder; **não aprovado** — o triângulo mede
+  internações, não diárias, e não corrige a censura de occupancy.
+
 ## Consequências
 
 - 2025 deixa de ser um holdout limpo; **2026 é o novo holdout**.

@@ -293,6 +293,7 @@ def run_rolling_backtest(
     admissions_momentum: bool = False,
     capacity_basis: CapacityBasis = "sus",
     capacity_fallback: CapacityFallback = "demand_mean",
+    eval_max_week: int | None = None,
     run_id: str = "backtest",
 ) -> BacktestResult:
     """Roda o benchmark em cada fold e consolida a régua."""
@@ -302,6 +303,11 @@ def run_rolling_backtest(
     fold_frames: list[pl.DataFrame] = []
     prediction_frames: list[pl.DataFrame] = []
     for year in eval_years:
+        panel_year = panel
+        if eval_max_week is not None:
+            panel_year = panel.filter(
+                (pl.col("ano_epi") != year) | (pl.col("semana_epi") <= eval_max_week)
+            )
         policy = SplitPolicy(
             train_end_year=year - 2,
             cal_year=year - 1,
@@ -309,7 +315,7 @@ def run_rolling_backtest(
             holdout_year=2025,
         )
         splits = make_modeling_splits(
-            panel,
+            panel_year,
             target=target,
             eval_year=year,
             policy=policy,

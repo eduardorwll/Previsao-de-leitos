@@ -80,3 +80,41 @@ nowcast). A fase alta é ruído de fold única e não deve ser interpretada como
 - **Provisório:** 2025 deve ser avaliado sem as ~8 últimas semanas até o SIH fechar.
 - **Default:** mantido em 2025 (holdout) por segurança; promoção a 2026 ocorre após a
   atualização dos testes e a confirmação da maturidade dos dados.
+
+## 10. Modo truncado oficial (implementado)
+
+- `backtest --eval-max-week N` trunca a avaliação na semana N (ex.: 44), preservando o treino.
+- O `run_manifest.json` passa a registrar `eval_max_week`, `g4_right_censoring` e `g4_alert`.
+- Execução de referência (`f46_trunc`): UTI 2025 truncado, **G4 = 37,95% → g4_alert=true**.
+
+## 11. Nowcast da cauda (testado, não aprovado)
+
+Chain-Ladder ajustado no triângulo de atraso (2020–2024):
+
+| Delay (sem.) | Completude F(d) |
+| ---: | ---: |
+| 0 | 0,145 |
+| 2 | 0,450 |
+| 4 | 0,704 |
+| 6 | 0,908 |
+| 8 | 1,000 |
+
+Fatores aplicados em 2025: semana 50 = 1,05; 51 = 1,10; 52 = 1,21.
+Semanas 45–49 já estão em delay 8–12 (completas), fator 1,0.
+
+| UTI 2025 | MASE | ΔR² | Fase |
+| :--- | ---: | ---: | ---: |
+| Bruto | 0,982 | 0,019 | 12,1 |
+| Corrigido (nowcast) | 0,989 | 0,004 | 11,9 |
+
+**Veredito:** o nowcast **não corrige** a censura de patient-days. O triângulo mede
+**internações**; a queda do G4 está nas **diárias**, que têm estrutura de atraso própria
+(não observada). Aplicar o fator de internações às diárias é uma aproximação inválida.
+**Decisão:** usar o modo truncado como avaliação provisória; não promover o nowcast.
+
+## 12. Critério de "2025 provisório" (ADR-0011)
+
+- **Resultado:** publicar 2025 truncado (≤44) como **provisório**, com G4 no manifesto.
+- **Promoção:** só com o SIH fechado (G4 ≤ 10%) e avaliação sem truncamento.
+- **Re-run:** basta repetir `backtest --folds 2025 --allow-holdout` quando os dados
+  atualizarem; o manifesto sinaliza se o G4 ainda está FAIL.
