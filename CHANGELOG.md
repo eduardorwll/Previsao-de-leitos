@@ -9,6 +9,7 @@ observados e preditos e emite relatório editorial. Notas completas em
 [docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
+- **Piloto SRAG (F43, rejeitado):** microdados abertos do SIVEP-Gripe (2019–2024, 67.581 registros RS com UTI) agregados em região-semana. Correlação intra-ano 0,74–0,84, mas ΔR² misto: ganho em 2022, contraditório em 2023/2024 e **nulo em 2020/21** (sem histórico pré-pandemia). Lag de digitação mediano 10 dias. Fecha a última alavanca causal aberta do V1.
 - **F41 — A12/A13/B15:** calendário (rejeitado, misto), previsão de chuva (rejeitada pelo oráculo: chuva futura perfeita não melhora ΔR²) e spillover espacial (adiado: fluxos com 81% de nulos). Esgota os itens baratos testáveis antes do SIVEP.
 - **Flag de surto (B3 produtizado, F40):** `SurgeTimingModel` + `scripts/run_surge_timing.py` preveem semanas até o pico e emitem flag conservadora (`≤3` semanas). UTI 2024: MAE 3,55 sem., precisão **0,92**, recall 0,16 — alerta com poucos falsos positivos, complementar ao nowcast.
 - **F39 — B3/B5/B4 contra o nowcast:** B3 (timing do pico) reduz o erro de tempo em 15–20% mas recall baixo — flag conservador possível; B5 (tendência curta) e B4 (multi-horizonte) rejeitados: a mudança de ocupação é imprevisível em 1–6 semanas com as features atuais. Confirma que o defeito é informativo, não de modelagem.
