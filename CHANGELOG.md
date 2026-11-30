@@ -60,6 +60,9 @@ observados e preditos e emite relatório editorial. Notas completas em
 ## [Unreleased]
 
 ### Added
+- **Pacote de auditoria local (Antigravity + Neon):** `docs/audit/` com mission brief, prompt, harness (papéis/subagentes, ciclo de 8 etapas, skills), template de relatório e `scripts/audit_cycle.sh` (gates + higiene + snapshot). Pré-voo executado: todos os gates ok.
+
+### Added
 - **Benchmark por ano (F47):** todo run grava `backtest_per_year.csv` (MASE, cobertura, ΔR², fase por ano × candidato). Estudo mostra ranking estável na UTI, mas o ridge vence o campeão em 4/7 anos no respiratório — o agregado esconde heterogeneidade. Uso diagnóstico; seleção permanece no agregado.
 
 ## [v1.9.1] — 2026-11-30
@@ -73,6 +76,9 @@ observados e preditos e emite relatório editorial. Notas completas em
 - **Default promovido (ADR-0011):** 2025 é avaliação e 2026 é holdout; painel default inclui 2025; OOF F03 regenerado. Avaliação 2025 truncada (`--eval-max-week 44`) publicada como provisória (G4 37,9%). Relatório v1.9.0 (14 páginas).
 
 ## [Unreleased]
+
+### Added
+- **Pacote de auditoria local (Antigravity + Neon):** `docs/audit/` com mission brief, prompt, harness (papéis/subagentes, ciclo de 8 etapas, skills), template de relatório e `scripts/audit_cycle.sh` (gates + higiene + snapshot). Pré-voo executado: todos os gates ok.
 
 ### Added
 - **Spike neural quantílico de demanda (F32) — rejeitado:** `NeuralQuantileForecaster` (MLP com cabeça P10–P95, *pinball loss*, `torch` lazy) como candidato `neural_quantile`. Régua 6 folds: **pior** em todos os alvos (`+2,5%` a `+12,1%` de MASE; pior que a persistência em UTI/clínico) e fase pior — nova classe de modelo **não** quebra a persistência sem líder (confirma F30). Código mantido como candidato opt-in transparente (não promovido).
