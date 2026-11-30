@@ -109,6 +109,14 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 
 ---
 
+## Síntese da reanálise (F44)
+
+- **SRAG como feature falhou (F43), mas a base não está esgotada:** serve como **rótulo
+  de onda** e para **avaliação por evento** (B19/D11).
+- **Novo sinal precoce aberto:** **e-SUS SG (A17)** — mais precoce que o SRAG, com API.
+- **Onda 2:** **SINAN notificações (A16)** antecede as internações que o painel já usa.
+- **GEFS (A19)** pode ajudar o **modelo de enchente (F03)**, não a demanda.
+
 ## Síntese
 
 - **Maior valor esperado entre as não testadas (magnitude incerta):** A1 (SIVEP/SRAG), que é
