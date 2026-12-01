@@ -2265,7 +2265,7 @@ wheels = [
 
 [[package]]
 name = "previsao-de-leitos"
-version = "1.4.0"
+version = "2.0.0"
 source = { editable = "." }
 
 [package.optional-dependencies]

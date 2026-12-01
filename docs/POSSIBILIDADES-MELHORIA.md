@@ -20,12 +20,12 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 | A5 | Vacinação COVID (SI-PNI) | Modificador de regime (onda) | Médio | Médio | Doses vs cobertura | Opcional |
 | A6 | Casos e-SUS Notifica / SG (A17) | Incidência para nowcasting | Médio | Médio | 403 nos SGL; sem histórico pré-2020 | **Encerrado (F45)** |
 | A7 | Mobilidade Google / stringência OxCGRT | Comportamento (2020–22) | Baixo | Baixo | Só pandemia | Não priorizar |
-| A8 | CNES habilitações COVID + vocabulário `categoria_leito` | Corrige G3 na fonte | Médio | Médio | Só 2020–22 | Pesquisa aberta |
+| A8 | CNES habilitações COVID + vocabulário `categoria_leito` | Corrige G3 (`-55%`, `zero 0,44%`), mas derruba `ΔR²` (`-41%..-97%`) no modelo | Nulo/Negativo (modelo) | Médio | Degraus adm. | **Encerrado para modelo (F52 `H7`)** |
 | A9 | Variantes (GISAID/Fiocruz) | Explica onda gama (2021) | Baixo | Baixo | Retrospectivo | Opcional |
-| A10 | ANA HidroWeb (cotas/vazões) | Sinal físico de enchente | Médio | Médio | API 401 | Fallback Zenodo |
+| A10 | ANA HidroWeb (cotas/vazões) | Sinal físico de enchente; Zenodo `16929471` cobre apenas 3 cheias (`2023/24`) | Médio | Médio | API 401 / cobertura | **Encerrado V1 (F52 `H6`)** |
 | A11 | SIM mortalidade (CID U07) | Severidade/validação | Baixo | Baixo | Atraso | Opcional |
-| A12 | Calendário (feriados, eventos) | Sazonalidade fina | Baixo | Baixo | — | Rápido |
-| A13 | Previsão de chuva 1–2 semanas (GEFS/ECMWF/MERGE) | Antecipa o driver | Médio | Alto | Qualidade | Estudar |
+| A12 | Calendário (feriados, eventos) | Sazonalidade fina | Baixo | Baixo | — | **Rejeitado (F41)** |
+| A13 | Previsão de chuva 1–2 semanas (GEFS/ECMWF/MERGE) | Oráculo perfeito sem ganho (`F41`); `GEFS` quebra `v11→v12` em `2020-09` | Nulo | Alto | Quebra de regime | **Encerrado (F41 + F52 `H6`)** |
 | A14 | S2iD/FIDE (decretos, danos, desabrigados) | Deslocamento e dano à rede | Médio | Médio | CSV trava | Pendente |
 | A15 | Fluxos de referência interestadual (W_ref expandido) | Transbordamento V2 | Médio | Alto | Só V2 | Planejado |
 
@@ -109,20 +109,23 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 
 ---
 
-## Síntese pós-Onda 2 (`v20_clean_baseline` + `F51`)
+## Síntese pós-Ondas 1–3 (`v20_clean_baseline` + `F51` + `F52`)
 
 - **Onda 2 concluída (`F51`):** `H4` (`ridge_monotone_agaci`) foi **aceito como desafiante
   especializado em `respiratorio`** (`5/6` folds, `ΔR² 0,2238`, `0` violações vs. `1.494` em
   `ridge_pooled`). `H5` (`bocpd_stacked_agaci`, `ΔR² 0,2384 < 0,25`), `H2` (`OnsetSurgeDetector`,
   `Recall@lead≥2 = 0,109 < 0,35`) e `H3` (SRAG não-UTI *vintage*, `ΔR² −0,025` UTI / `+0,013` resp.)
   foram **rejeitados** na régua pré-registrada.
-- **Trilha SRAG/SIVEP encerrada:** após F43 e F51 (`H2`/`H3`), o lag real de digitação (`9,0d` med.,
-  `22,0d` p90) inviabiliza SRAG como indicador líder de ocupação UTI.
-- **e-SUS SG (A17) e SINAN leptospirose (A16):** encerrado em F45 (403 + sem histórico pré-2020) e
-  adiado em F46 (FTP/TABNET bloqueados), respectivamente.
-- **Próxima frente (Onda 3 condicional):** `H7` (`CNES HB` + `capacity_median` com `AgACI`),
-  `H8` (triângulo de diárias SIH validado em `2024`) e `H6` (cotas Zenodo IPH-UFRGS + `GEFS` na `F03`).
-- **O que já se esgotou:** variantes de GBDT sem líder (F32/F36/F37), ENSO RONI/BOM/SOI,
-  temperatura, dengue, remoção de estáticas colineares (F38b), F39 B4/B5, A12/A13, F43 e F51 (`H2`/`H3`/`H5`).
+- **Onda 3 concluída (`F52`):** `H7` (`CNES HB` corta `G3` `-55%` e `zero_cap 0,44%`, mas degrada
+  `ΔR²` em `-41%..-97%`; `capacity_median` piora `uti_total`), `H8` (triângulo de diárias SIH:
+  `WMAPE 16,07%` UTI / `12,57%` PD por aceleração fiscal de dezembro, confirmando `ADR-0011` `<= sem. 44`)
+  e `H6` (Zenodo `16929471` só 3 cheias `2023/24` + quebra `GEFS v11→v12`) foram **rejeitados/encerrados**.
+- **Trilhas encerradas com evidência:** variantes GBDT sem líder (F32/F36/F37), ENSO RONI/BOM/SOI,
+  temperatura, dengue, remoção de estáticas colineares (F38b), F39 B4/B5, A12/A13, SIVEP/SRAG
+  (F43 + F51 `H2`/`H3`), e-SUS SG (F45), CNES `HB`/capacidade no modelo (F33-b/c + F52 `H7`),
+  *nowcasting* de cauda SIH em dezembro (F46 + F52 `H8`) e Zenodo/GEFS (F52 `H6`).
+- **Próximo marco:** aguardar fechamento de `2025` (`G4 <= 10%`) para descongelamento único do
+  holdout `2026` (`M2`), mantendo `gbdt_agaci` como campeão unificado V1 RS (`ADR-0012`) e
+  `ridge_monotone_agaci` como desafiante especializado em `respiratorio` (`F51`).
 - **Princípio orientador:** medir sucesso em `ΔR²`, fase (`peak_abs_weeks`, `xcorr_lag`),
   cobertura (`>= 80%`) e `mase_pooled`/`event_mae`.

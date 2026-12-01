@@ -125,10 +125,10 @@
 - `H2` (`OnsetSurgeDetector` + rótulo SRAG `B19/D11`): ❌ **rejeitado** (critério de parada em UTI: `Recall@lead≥2 = 0,109 < 0,35`).
 - `H3` (SRAG não-UTI *vintage* `DT_DIGITA <= t₀`): ❌ **rejeitado** (UTI `ΔR² −0,025`; resp. `+0,013 < +0,02`, `xcorr_lag` inalterado; trilha SRAG encerrada).
 
-**Onda 3 (condicional)**
-- `H7`: CNES habilitações `HB` + `capacity_median` com `AgACI`.
-- `H8`: triângulo de diárias SIH validado em 2024.
-- `H6`: cotas Zenodo IPH-UFRGS + `GEFS` no F03.
+**Onda 3 (concluída — `F52`, [52-onda3-dados-h7-h8-h6.md](features/52-onda3-dados-h7-h8-h6.md))**
+- `H7` (`CNES HB` + `capacity_median` com `AgACI`): ❌ **rejeitado para modelagem** (`HB` reduz `G3` em `-55%` e `zero_cap 1,01% → 0,44%`, mas derruba `ΔR²` em `-41%..-97%`; `capacity_median` piora `uti_total` `+0,21%`; mantidos `ADR-0009`/`0010`).
+- `H8` (triângulo de diárias SIH validado em `2024`): ❌ **rejeitado na cauda 8 sem.** (`WMAPE 16,07%` UTI / `12,57%` PD `>> 5%` por aceleração fiscal de dezembro; reforça `ADR-0011` `2025 <= sem. 44`).
+- `H6` (cotas Zenodo `16929471` + `NOAA GEFS` no `F03`): ❌ **encerrado por critério de parada** (Zenodo cobre apenas 3 eventos `2023/2024`; `GEFS` quebra `v11→v12` em `2020-09`).
 
 ---
 

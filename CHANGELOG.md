@@ -11,9 +11,13 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
   - **`H2` (`OnsetSurgeDetector`, rejeitado):** corrige `argmax` pós-pico de `F40` para *onset* real (`t+1..t+3`) + rótulo SRAG `B19/D11`; dispara critério de parada em UTI (`Recall@lead>=2 = 0,109 < 0,35`, `Prec 0,454`).
   - **`H3` (SRAG não-UTI *vintage* `DT_DIGITA <= t₀`, rejeitado):** degrada UTI (`ΔR² -0,025`) e entrega ganho sub-limiar em respiratório (`ΔR² +0,013 < +0,02`, `xcorr_lag` inalterado); trilha SRAG como feature de demanda encerrada.
   - **Testes:** `test_wave2_h4_h5.py` e `test_wave2_h2_h3.py` (incluindo testes *Prove-It* `C-09` de causalidade estrita e bloqueio de `2026`).
+- **Onda 3 (Condicional) — Dados e Governança Física `H7`, `H8` e `H6` (`F52`, [docs/features/52-onda3-dados-h7-h8-h6.md](docs/features/52-onda3-dados-h7-h8-h6.md)):**
+  - **`H7` (`CNES HB` + `capacity_median` com `AgACI`, rejeitado):** extração BigQuery `basedosdados.br_ms_cnes.habilitacao` (`330.676` linhas, `2010–2025`, zero `2026`) reduz `G3` em `-55,1%` (`max_ratio 8,48 → 3,81`, `viol>1,30 1.187 → 542`, `zero_cap 1,01% FAIL → 0,44% PASS`), porém degrada `MASE_pooled` e derruba `ΔR²` (`-41%` a `-97%`) em `uti_adulto`; `capacity_median` melhora `uti_adulto` mas piora `uti_total` (`+0,21%`). Mantidos `ADR-0009` e `ADR-0010`.
+  - **`H8` (triângulo de diárias SIH em `2024`, rejeitado):** extração BigQuery mínima (`1.481` linhas, `2024–2025`, zero `2026`, dentro de `PREVISAO_MAX_BQ_MB = 2000 MB`) comprova atraso maior em UTI (`m_lag=0: 33,0%` vs. `47,2%` adm.) e obtém `WMAPE 2,66%` em Nov (`W45–W48`), mas a aceleração fiscal de dezembro (`W49–W52`) eleva o erro para `+30,07%` (`WMAPE 16,07%` UTI / `12,57%` PD em `W45–W52 >> 5%`). Confirma `ADR-0011` Opção A (`2025 <= sem. 44`).
+  - **`H6` (Zenodo `16929471` + `NOAA GEFS` no `F03`, critério de parada):** `Dicionário de dados.pdf` do Zenodo cobre apenas 3 eventos (`set/2023`, `nov/2023`, `mai/2024`, sem série `2010–2022`) e `NOAA GEFS` possui quebra estrutural `v11 → v12` em `2020-09-23` (`reforecast` encerra em `2020`).
 
 ### Planned
-- **Onda 3 (condicional):** avaliação com critérios de parada de `H7` (`CNES HB` + `capacity_median` com `AgACI`), `H8` (triângulo de atraso de diárias SIH validado em `2024`) e `H6` (cotas IPH-UFRGS Zenodo + `GEFS` dentro da `F03` causal).
+- **Marco `M2` (Holdout `2026` lacrado):** avaliação final única e congelada no holdout prospectivo `2026` após fechamento das competências de `2025` (`G4 <= 10%`) e, na sequência, **Etapa 4 — V2 Brasil** (`Leave-UF-Out` / `Leave-Basin-Out`).
 
 ## [2.0.0] — 2026-11-30
 
