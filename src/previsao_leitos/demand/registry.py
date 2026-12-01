@@ -30,6 +30,10 @@ from previsao_leitos.demand.models import (
 )
 from previsao_leitos.demand.neural_quantile import NeuralQuantileForecaster
 from previsao_leitos.demand.two_stage import OrthogonalTwoStageOccupancyForecaster
+from previsao_leitos.demand.wave2_models import (
+    ChangePointStackedAgaciForecaster,
+    ConstrainedMonotonicRidgeForecaster,
+)
 from previsao_leitos.domain import DataContractError
 
 #: Prefixos monotônicos do GBDT campeão `V1` (ADR-0001: enchente não reduz demanda).
@@ -110,6 +114,22 @@ def _two_stage_local_level(*, seed: int = 42) -> OrthogonalTwoStageOccupancyFore
 def _ridge_pooled(*, seed: int = 42) -> PooledRidgeDeltaForecaster:
     del seed
     return PooledRidgeDeltaForecaster()
+
+
+def _ridge_monotone_agaci(*, seed: int = 42) -> DemandForecaster:
+    del seed
+    from previsao_leitos.demand.adaptive_conformal import AgACIConformalCalibrator
+
+    base = ConstrainedMonotonicRidgeForecaster(
+        alpha=100.0,
+        monotone_positive_prefixes=_GBDT_MONO_POS,
+        monotone_negative_prefixes=("frac_floresta",),
+    )
+    return AgACIConformalCalibrator(base_model=base)
+
+
+def _bocpd_stacked_agaci(*, seed: int = 42) -> ChangePointStackedAgaciForecaster:
+    return ChangePointStackedAgaciForecaster(max_iter=120, max_depth=5, random_state=seed)
 
 
 def _ensemble_top3(*, seed: int = 42) -> DemandForecaster:
@@ -348,6 +368,28 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         factory=_neural_quantile,
         requires=("torch",),
         description="Spike V2: MLP quantílico (P10-P95) treinado com pinball loss.",
+    ),
+    CandidateSpec(
+        name="ridge_monotone_agaci",
+        family="linear+conformal-online",
+        fit_mode="cal_only",
+        factory=_ridge_monotone_agaci,
+        online=True,
+        description=(
+            "Onda 2 (H4): Ridge sobre delta com restrição monotônica convexa exata "
+            "(ADR-0001) + AgACI adaptativo online."
+        ),
+    ),
+    CandidateSpec(
+        name="bocpd_stacked_agaci",
+        family="gbdt+changepoint-agaci",
+        fit_mode="cal_only",
+        factory=_bocpd_stacked_agaci,
+        online=True,
+        description=(
+            "Onda 2 (H5): detector causal online CUSUM/EWMA de mudança de regime "
+            "modulando blend P50 com intervalos AgACI."
+        ),
     ),
 )
 

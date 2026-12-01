@@ -277,11 +277,14 @@ def _parquet_footer_has_2026(path: Path) -> tuple[bool, int, int, int]:
                 nulls_total += int(stats.null_count)
             col_name = col.path_in_schema.split(".")[0]
             if col_name in year_cols and stats.has_min_max and stats.max is not None:
-                try:
-                    if int(stats.max) >= 2026:
-                        has_2026 = True
-                except (TypeError, ValueError):
-                    pass
+                raw_max = stats.max
+                max_year: int | None = None
+                if isinstance(raw_max, (int, float)):
+                    max_year = int(raw_max)
+                elif isinstance(raw_max, str) and raw_max.strip().isdigit():
+                    max_year = int(raw_max.strip())
+                if max_year is not None and max_year >= 2026:
+                    has_2026 = True
     return has_2026, n_rows, n_cols, nulls_total
 
 

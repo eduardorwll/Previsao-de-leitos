@@ -20,12 +20,14 @@
 3. **Clínico e respiratório têm sinal exógeno/sazonal mais forte.** Em 6 folds (`2019–2024`),
    clínico atinge `ΔR² = 0,225` (`0,132` em 7 folds pela queda em `2025 <= 44`) e respiratório
    atinge `MASE = 0,8649` / `ΔR² = 0,195` em 7 folds.
-4. **SIVEP-Gripe/SRAG como feature direta falhou (F43), mas abre a frente `H2/H3` (Onda 2):**
+4. **Trilha SIVEP-Gripe/SRAG encerrada na Onda 2 (`F51`, `H2`/`H3`):**
    os microdados `INFLUD19..25` foram agregados por região e semana ISO (`srag_uti_region_week.parquet` e
-   `srag_non_uti_region_week_vintage.parquet`, supressão `n < 5`, raw expurgado do disco). O uso
-   direto como feature falhou no piloto F43 (lag de digitação mediano ~9–10 dias, sem ganho em
-   2020/21); na Onda 2, o sinal entra como rótulo de *onset* (`H2`) e re-piloto não-UTI com corte
-   *vintage* `DT_DIGITA <= t₀` (`H3`). *Wastewater* exige intervenção humana e fica adiado.
+   `srag_non_uti_region_week_vintage.parquet`, supressão `n < 5`, raw expurgado do disco). Tanto o re-piloto
+   *vintage* `DT_DIGITA <= t₀` (`H3`: UTI `ΔR² −0,025`, resp. `+0,013 < +0,02`) quanto o detector causal de
+   *onset* com rótulo SRAG (`H2`: UTI `Recall@lead≥2 = 0,109 < 0,35`) falharam os critérios pré-registrados.
+   Em contrapartida, **`H4` (`ridge_monotone_agaci`)** foi aceito como desafiante especializado em
+   `respiratorio` (`5/6` folds, `ΔR² 0,2238`, `0` violações), enquanto `H5` (`bocpd_stacked_agaci`) falhou
+   `ΔR² ≥ 0,25` em clínico por margem mínima (`0,2384`). *Wastewater* exige intervenção humana e fica adiado.
 
 ---
 
@@ -117,11 +119,11 @@
 **Onda 1 (concluída — `v20_clean_baseline`)**
 - Saneamento `M1–M12`, `D1–D5`, `H1` (`xcorr_lag`), testes *Prove-It* (`C-09`), separação imutável de painéis (`<= 2024` vs `2025`), agregados SRAG com supressão `n < 5` + expurgo de `INFLUD*.parquet` e `ADR-0012` (`gbdt_agaci`).
 
-**Onda 2 (pré-registro estrito sequencial)**
-- `H4`: `Constrained Ridge` monotônico + `AgACI`.
-- `H5`: `BOCPD`/EWMA causal no `stacked_delta_agaci`.
-- `H2`: detector de *onset* real com rótulo SRAG.
-- `H3`: re-piloto SRAG não-UTI + aceleração + corte *vintage* `DT_DIGITA <= t₀`.
+**Onda 2 (concluída — `F51`, [51-onda2-experimentos-h4-h5-h2-h3.md](features/51-onda2-experimentos-h4-h5-h2-h3.md))**
+- `H4` (`ridge_monotone_agaci`): ✅ **aceito como desafiante especializado em `respiratorio`** (`5/6` folds, `MASE_pooled 0,8640`, `ΔR² 0,2238`, fase `5,50` sem., cobertura `80,5%`, `0` violações); `gbdt_agaci` permanece campeão global.
+- `H5` (`bocpd_stacked_agaci`): ❌ **rejeitado por margem mínima** (`clinico` `MASE_worst 0,9962` `-2,34%`, mas `ΔR² 0,2384 < 0,25`; UTI `MASE_worst` inalterado).
+- `H2` (`OnsetSurgeDetector` + rótulo SRAG `B19/D11`): ❌ **rejeitado** (critério de parada em UTI: `Recall@lead≥2 = 0,109 < 0,35`).
+- `H3` (SRAG não-UTI *vintage* `DT_DIGITA <= t₀`): ❌ **rejeitado** (UTI `ΔR² −0,025`; resp. `+0,013 < +0,02`, `xcorr_lag` inalterado; trilha SRAG encerrada).
 
 **Onda 3 (condicional)**
 - `H7`: CNES habilitações `HB` + `capacity_median` com `AgACI`.

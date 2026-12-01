@@ -13,7 +13,7 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 
 | # | Possibilidade | Por quê (evidência) | Ganho | Custo | Risco | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| A1 | SIVEP-Gripe/SRAG (UTI e não-UTI) | F43 rejeitada como feature direta; agregados `srag_uti` e `srag_non_uti_vintage` (`n < 5`) extraídos; brutos `INFLUD*.parquet` expurgados | **Baixo–Médio (MASE)** · Médio (fase/eventos) | Médio | Lag (~9d) | **F43 rejeitada; `H2`/`H3` pré-registrados na Onda 2** |
+| A1 | SIVEP-Gripe/SRAG (UTI e não-UTI) | F43 e F51 (`H2`/`H3` *vintage* `DT_DIGITA ≤ t₀`) rejeitadas; lag de digitação (`9d` med., `22d` p90) anula lead em UTI (`ΔR² −0,025`) e fica abaixo do limiar em resp. (`+0,013`) | **Nulo/Negativo (UTI)** · Sub-limiar (resp.) | Médio | Lag (~9–22d) | **Encerrado (F43 + F51 `H2`/`H3`)** |
 | A2 | Wastewater (SARS-CoV-2/influenza) | Alternativa ao SRAG; granularidade ≠ região de saúde | **Baixo–Médio (MASE)** · Médio (fase) | Médio | Sem CSV aberto; contato CEVS/UFRGS/Feevale | **Humano; adiar/descartar** |
 | A3 | SINAN leptospirose (onda 2) | Pressiona UTI D+7–30 pós-enchente | Médio | Médio | Subnotificação | Bloqueado no ambiente (F46 / A16) |
 | A4 | Ocupação UTI COVID (2020–22) | Robustez a regime (oráculo −0,4% MASE) | Baixo | Baixo | Só histórico | Opcional |
@@ -109,17 +109,20 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 
 ---
 
-## Síntese pós-Onda 1 (`v20_clean_baseline`)
+## Síntese pós-Onda 2 (`v20_clean_baseline` + `F51`)
 
-- **SRAG como feature direta falhou (F43), mas segue na Onda 2:** os agregados regionais
-  (`srag_uti_region_week.parquet` e `srag_non_uti_region_week_vintage.parquet`, `n < 5`)
-  permanecem após o expurgo dos brutos `INFLUD*.parquet` para **H2** (rótulo de *onset*) e
-  **H3** (re-piloto não-UTI com corte `DT_DIGITA <= t₀`).
+- **Onda 2 concluída (`F51`):** `H4` (`ridge_monotone_agaci`) foi **aceito como desafiante
+  especializado em `respiratorio`** (`5/6` folds, `ΔR² 0,2238`, `0` violações vs. `1.494` em
+  `ridge_pooled`). `H5` (`bocpd_stacked_agaci`, `ΔR² 0,2384 < 0,25`), `H2` (`OnsetSurgeDetector`,
+  `Recall@lead≥2 = 0,109 < 0,35`) e `H3` (SRAG não-UTI *vintage*, `ΔR² −0,025` UTI / `+0,013` resp.)
+  foram **rejeitados** na régua pré-registrada.
+- **Trilha SRAG/SIVEP encerrada:** após F43 e F51 (`H2`/`H3`), o lag real de digitação (`9,0d` med.,
+  `22,0d` p90) inviabiliza SRAG como indicador líder de ocupação UTI.
 - **e-SUS SG (A17) e SINAN leptospirose (A16):** encerrado em F45 (403 + sem histórico pré-2020) e
   adiado em F46 (FTP/TABNET bloqueados), respectivamente.
-- **Frentes imediatas (Onda 2 pré-registrada):** `H4` (`Constrained Ridge` + `AgACI`), `H5`
-  (`BOCPD`/EWMA causal no `stacked_delta_agaci`), `H2` e `H3`; depois Onda 3 condicional (`H7`, `H8`, `H6`).
+- **Próxima frente (Onda 3 condicional):** `H7` (`CNES HB` + `capacity_median` com `AgACI`),
+  `H8` (triângulo de diárias SIH validado em `2024`) e `H6` (cotas Zenodo IPH-UFRGS + `GEFS` na `F03`).
 - **O que já se esgotou:** variantes de GBDT sem líder (F32/F36/F37), ENSO RONI/BOM/SOI,
-  temperatura, dengue, remoção de estáticas colineares (F38b), F39 B4/B5, A12/A13 e F43 direto.
+  temperatura, dengue, remoção de estáticas colineares (F38b), F39 B4/B5, A12/A13, F43 e F51 (`H2`/`H3`/`H5`).
 - **Princípio orientador:** medir sucesso em `ΔR²`, fase (`peak_abs_weeks`, `xcorr_lag`),
   cobertura (`>= 80%`) e `mase_pooled`/`event_mae`.

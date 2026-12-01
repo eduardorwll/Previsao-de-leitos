@@ -12,13 +12,22 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 import polars as pl
 
 from previsao_leitos.demand.datasets import prepare_global_demand_splits
+from previsao_leitos.demand.onset_detector import (
+    SRAG_NON_UTI_VINTAGE_COLS,
+    attach_srag_non_uti_vintage_features,
+)
 from previsao_leitos.domain import DataContractError
 from previsao_leitos.geo import SplitPolicy
+
+DEFAULT_SRAG_VINTAGE_PATH: Path = Path(
+    "data/processed/srag_non_uti_region_week_vintage.parquet"
+)
 
 #: Colunas dinâmicas ex-ante usadas por todos os modelos de demanda.
 DYNAMIC_FEATURE_COLS: tuple[str, ...] = (
@@ -266,6 +275,8 @@ def make_modeling_splits(
     policy: SplitPolicy | None = None,
     allow_holdout: bool = False,
     admissions_momentum: bool = False,
+    srag_non_uti_vintage: bool = False,
+    srag_vintage_path: Path | None = None,
     capacity_basis: CapacityBasis = "sus",
     capacity_fallback: CapacityFallback = "demand_mean",
     eval_max_week: int | None = None,
@@ -317,6 +328,17 @@ def make_modeling_splits(
             )
         dynamic_cols = (*DYNAMIC_FEATURE_COLS, *ADMISSIONS_MOMENTUM_COLS)
     extra_cols: tuple[str, ...] = ()
+    if srag_non_uti_vintage:
+        srag_src = srag_vintage_path or DEFAULT_SRAG_VINTAGE_PATH
+        if not srag_src.exists():
+            raise DataContractError(
+                f"Artefato SRAG não-UTI vintage ausente: {srag_src}. "
+                "Execute `scripts/build_srag_region_week.py`."
+            )
+        enriched = attach_srag_non_uti_vintage_features(
+            enriched, srag_src, holdout_year=active_policy.holdout_year
+        )
+        extra_cols = (*extra_cols, *SRAG_NON_UTI_VINTAGE_COLS)
     origin_meta = enriched.select(
         ["nome_regiao_saude", "ano_epi", "semana_epi", "porte_regional", "enso_regime", "bacia_id"]
     )

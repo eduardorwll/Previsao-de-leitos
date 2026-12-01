@@ -4,8 +4,16 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
 
 ## [Unreleased]
 
+### Added
+- **Onda 2 — Experimentos Pré-Registrados `H4`, `H5`, `H2` e `H3` (`F51`, [docs/features/51-onda2-experimentos-h4-h5-h2-h3.md](docs/features/51-onda2-experimentos-h4-h5-h2-h3.md)):**
+  - **`H4` (`ridge_monotone_agaci`, aceito como desafiante especializado em `respiratorio`):** `ConstrainedMonotonicRidgeForecaster` (`demand/wave2_models.py`, restrição exata `>= 0` em features hidrológicas via `L-BFGS-B` com `bounds` + `AgACI`) vence `gbdt_agaci` em `5/6` folds de `respiratorio` (`MASE_pooled 0,8640` vs. `0,8718`, `ΔR² 0,2238` vs. `0,1899`, fase `5,50` vs. `6,40` sem., cobertura `80,5%`, `0` violações vs. `1.494` em `ridge_pooled`); `gbdt_agaci` permanece campeão global.
+  - **`H5` (`bocpd_stacked_agaci`, rejeitado por margem mínima):** `ChangePointStackedAgaciForecaster` causal reduz `MASE_worst` em `clinico` para `0,9962` (`-2,34%`, `0` viol.), mas falha o gate pré-registrado `ΔR² >= 0,25` (`0,2384`); mantido como candidato opt-in.
+  - **`H2` (`OnsetSurgeDetector`, rejeitado):** corrige `argmax` pós-pico de `F40` para *onset* real (`t+1..t+3`) + rótulo SRAG `B19/D11`; dispara critério de parada em UTI (`Recall@lead>=2 = 0,109 < 0,35`, `Prec 0,454`).
+  - **`H3` (SRAG não-UTI *vintage* `DT_DIGITA <= t₀`, rejeitado):** degrada UTI (`ΔR² -0,025`) e entrega ganho sub-limiar em respiratório (`ΔR² +0,013 < +0,02`, `xcorr_lag` inalterado); trilha SRAG como feature de demanda encerrada.
+  - **Testes:** `test_wave2_h4_h5.py` e `test_wave2_h2_h3.py` (incluindo testes *Prove-It* `C-09` de causalidade estrita e bloqueio de `2026`).
+
 ### Planned
-- **Onda 2 (pré-registro estrito pós-`v20_clean_baseline`):** avaliação sequencial de `H4` (`Constrained Ridge` + `AgACI`), `H5` (`BOCPD`/EWMA causal), `H2` (detector de *onset* SRAG `B19/D11`) e `H3` (re-piloto SRAG não-UTI + corte *vintage* `DT_DIGITA <= t₀`).
+- **Onda 3 (condicional):** avaliação com critérios de parada de `H7` (`CNES HB` + `capacity_median` com `AgACI`), `H8` (triângulo de atraso de diárias SIH validado em `2024`) e `H6` (cotas IPH-UFRGS Zenodo + `GEFS` dentro da `F03` causal).
 
 ## [2.0.0] — 2026-11-30
 

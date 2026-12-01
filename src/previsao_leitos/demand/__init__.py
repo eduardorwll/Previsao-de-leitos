@@ -48,6 +48,10 @@ from previsao_leitos.demand.two_stage import (
     OrthogonalTwoStageOccupancyForecaster,
     select_demand_forecaster,
 )
+from previsao_leitos.demand.wave2_models import (
+    ChangePointStackedAgaciForecaster,
+    ConstrainedMonotonicRidgeForecaster,
+)
 
 __all__ = [
     "QUANTILE_COL_NAMES",
@@ -57,9 +61,11 @@ __all__ = [
     "AggregatedCompetingRisksSummary",
     "CanonicalPanelSchema",
     "ChainLadderNowcaster",
+    "ChangePointStackedAgaciForecaster",
     "CompetingRisksLosEstimator",
     "CompetingRisksSummary",
     "ConformalFloodCalibrator",
+    "ConstrainedMonotonicRidgeForecaster",
     "DemandForecaster",
     "ExtremeValueGpdTail",
     "GlobalDemandSplits",

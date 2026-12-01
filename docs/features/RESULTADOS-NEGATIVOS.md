@@ -37,6 +37,15 @@ monotônicas.
 | **F41 — B15 spillover espacial** | Fluxos de referência | 81% de nulos; caro e sem evidência de lead | ⏸️ | Adiado |
 | **F39 — B5 tendência curta** | ΔR² | Sem ganho confiável após corrigir vazamento | ❌ | Médias móveis na semana-alvo vazam o alvo; campeão já tem nível+momento |
 | **F39 — B4 multi-horizonte** | ΔR²/fase | UTI ΔR² ≈ 0,03 em todo h; clínico ≤ 0,12 (reversão à média) | ❌ | Não cria habilidade que não existe no dado |
+| **F51 — H5 (`bocpd_stacked_agaci`)** | Detector causal CUSUM/EWMA + stacking AgACI | Clínico `MASE_worst 1,020 → 0,996` (`-2,34%`), `ΔR² 0,2384 < 0,25`; UTI `MASE_worst` inalterado (`1,075`) | ❌ | Falha gate pré-registrado `ΔR² ≥ 0,25` por `0,0116`; mantido como opt-in (`--models bocpd_stacked_agaci`) ([51](51-onda2-experimentos-h4-h5-h2-h3.md)) |
+| **F51 — H2 (`OnsetSurgeDetector` + B19)** | Classificador causal de *onset* real (`t+1..t+3`) | UTI `PR-AUC 0,383` (`6/6`), mas `Recall@lead≥2 = 0,109 < 0,35` (parada) e `Prec 0,454`; Resp. `0,372` / `0,581` | ❌ | Corrigir `argmax` pós-pico de F40 elimina viés otimista; sem líder sem lag, *recall* antecipado em UTI é insuficiente ([51](51-onda2-experimentos-h4-h5-h2-h3.md)) |
+| **F51 — H3 (SRAG não-UTI *vintage*)** | Features SIVEP `DT_DIGITA ≤ fim(t₀)` (`2021–2024`) | UTI `ΔR² −0,025` (`MASE +3,1%`); Resp. `ΔR² +0,013 < +0,02`, `wins 2/4`, `xcorr_lag 2,0 → 2,0` | ❌ | Lag real de digitação (mediana `9,0d`, p90 `22,0d`) anula ganho; trilha SRAG como feature de demanda encerrada ([51](51-onda2-experimentos-h4-h5-h2-h3.md)) |
+
+> **F51 — H4 (`ridge_monotone_agaci`, aceito como desafiante especializado em `respiratorio`):**
+> `ConstrainedMonotonicRidgeForecaster` + `AgACI` venceu `gbdt_agaci` em **`5/6` folds** de `respiratorio`
+> (`MASE_pooled 0,8640` vs. `0,8718`, `ΔR² 0,2238` vs. `0,1899` [`+0,0339`], fase `5,50` vs. `6,40` sem.,
+> cobertura `80,5%`, **`0` violações** vs. `1.494` em `ridge_pooled`). Permanece como desafiante opt-in
+> (`--models ridge_monotone_agaci`); **`gbdt_agaci`** segue campeão global por vencer em `uti_adulto` e `clinico`.
 
 > **F23 (momentum de internações)** foi **parcialmente aceito** (ganho em respiratório, `−5,7%`
 > no F04.1) e **permanece** como flag opt-in `--admissions-momentum`.
