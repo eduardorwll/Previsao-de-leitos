@@ -20,7 +20,7 @@ from previsao_leitos.domain import (
     parse_competencia_mensal,
 )
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = [
     "CodigoCNES",

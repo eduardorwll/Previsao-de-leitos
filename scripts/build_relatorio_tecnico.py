@@ -812,6 +812,170 @@ def fig_delta_skill(summary: dict[tuple[str, str], dict[str, Any]], fig_dir: Pat
     return save_fig(fig, fig_dir, "fig9_delta_skill.png")
 
 
+def load_wave2_artifacts(root: Path = ROOT) -> dict[str, Any]:
+    """Carrega dinamicamente artefatos da Onda 2 (F51: H4, H5, H2, H3)."""
+    out: dict[str, Any] = {}
+    p_h45 = root / "reports/runs/wave2_h4_h5/backtest_folds.csv"
+    if p_h45.exists():
+        df = pl.read_csv(p_h45)
+        d6 = df.filter(pl.col("eval_year") <= 2024)
+        agg6 = d6.group_by(["target", "candidate"]).agg(
+            [
+                pl.col("mase_macro").median().alias("mase_macro"),
+                pl.col("mase_pooled").median().alias("mase_pooled"),
+                pl.col("mase_pooled").max().alias("mase_worst"),
+                pl.col("coverage_p10_p90").median().alias("cov"),
+                pl.col("delta_r2").median().alias("dr2"),
+                pl.col("peak_abs_weeks").median().alias("peak"),
+                pl.col("event_mae").median().alias("event_mae"),
+                pl.col("monotonic_violations").sum().alias("viol"),
+            ]
+        )
+        out["h45_6f"] = {(r["target"], r["candidate"]): r for r in agg6.to_dicts()}
+    p_h2 = root / "reports/runs/wave2_h2_onset/h2_summary.json"
+    if p_h2.exists():
+        out["h2"] = json.loads(p_h2.read_text(encoding="utf-8"))
+    p_h3 = root / "reports/runs/wave2_h3_srag_vintage/h3_summary.json"
+    if p_h3.exists():
+        out["h3"] = json.loads(p_h3.read_text(encoding="utf-8"))
+    return out
+
+
+def load_wave3_artifacts(root: Path = ROOT) -> dict[str, Any]:
+    """Carrega dinamicamente artefatos da Onda 3 (F52: H7, H8, H6)."""
+    out: dict[str, Any] = {}
+    p_g3 = root / "reports/runs/wave3_h7_capacity/h7b_g3_summary.json"
+    if p_g3.exists():
+        out["h7_g3"] = json.loads(p_g3.read_text(encoding="utf-8"))
+    p_hb = root / "reports/runs/wave3_h7_capacity/h7b_cnes_hb_folds.csv"
+    if p_hb.exists():
+        df = pl.read_csv(p_hb).filter(pl.col("eval_year") <= 2024)
+        agg = df.group_by(["hb_variant", "cap_fallback"]).agg(
+            [
+                pl.col("mase_pooled").median().alias("mase_pooled"),
+                pl.col("delta_r2").median().alias("dr2"),
+                pl.col("coverage_p10_p90").median().alias("cov"),
+            ]
+        )
+        out["h7_hb_6f"] = {(r["hb_variant"], r["cap_fallback"]): r for r in agg.to_dicts()}
+    p_h7a = root / "reports/runs/wave3_h7_capacity/h7a_capacity_ab_folds.csv"
+    if p_h7a.exists():
+        df7a = pl.read_csv(p_h7a).filter(
+            (pl.col("candidate") == CHAMPION) & (pl.col("eval_year") <= 2024)
+        )
+        agg7a = df7a.group_by(["target", "cap_cfg"]).agg(
+            [
+                pl.col("mase_pooled").median().alias("mase_pooled"),
+                pl.col("coverage_p10_p90").median().alias("cov"),
+                pl.col("delta_r2").median().alias("dr2"),
+            ]
+        )
+        out["h7a_6f"] = {(r["target"], r["cap_cfg"]): r for r in agg7a.to_dicts()}
+    p_h8 = root / "reports/runs/wave3_h8_delay_diarias/h8_summary.json"
+    if p_h8.exists():
+        out["h8"] = json.loads(p_h8.read_text(encoding="utf-8"))
+    p_h8_csv = root / "reports/runs/wave3_h8_delay_diarias/h8_2024_monthly_wom_validation.csv"
+    if p_h8_csv.exists():
+        out["h8_tail_df"] = pl.read_csv(p_h8_csv)
+    p_h6 = root / "reports/runs/wave3_h6_hydro_probe/h6_feasibility.json"
+    if p_h6.exists():
+        out["h6"] = json.loads(p_h6.read_text(encoding="utf-8"))
+    return out
+
+
+def fig_wave2(wave2: dict[str, Any], fig_dir: Path) -> str | None:
+    """Fig. 10 - Onda 2 (F51): H4 em respiratório e H5 em clínico (6 folds 2019-2024)."""
+    h45 = wave2.get("h45_6f")
+    if not h45:
+        return None
+    cands_r = ["ridge_monotone_agaci", "gbdt_agaci", "ridge_pooled"]
+    cands_c = ["bocpd_stacked_agaci", "stacked_delta_agaci", "gbdt_agaci"]
+    if not all(("respiratorio", c) in h45 for c in cands_r):
+        return None
+    fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.9))
+    labels_r = ["H4 Ridge\nMonot. + AgACI", "GBDT\nAgACI", "Ridge\nlegado"]
+    dr2_r = [float(h45[("respiratorio", c)]["dr2"]) for c in cands_r]
+    viol_r = [int(h45[("respiratorio", c)]["viol"]) for c in cands_r]
+    bars = axes[0].bar(
+        labels_r, dr2_r, color=[PALETTE["green"], PALETTE["blue"], PALETTE["orange"]]
+    )
+    axes[0].axhline(0.20, color=PALETTE["red"], ls="--", lw=1, label="Piso ΔR² = 0,20")
+    for b, v, vl in zip(bars, dr2_r, viol_r, strict=False):
+        axes[0].text(
+            b.get_x() + b.get_width() / 2,
+            v + 0.008,
+            f"{v:.3f}\n({vl} viol.)",
+            ha="center",
+            fontsize=6.8,
+        )
+    axes[0].set_ylim(0.0, max(dr2_r) + 0.07)
+    axes[0].set_ylabel("ΔR² da mudança (6 folds)")
+    axes[0].set_title("H4 — Respiratório (aceito desafiante)")
+    axes[0].legend(fontsize=6.5, loc="lower right")
+
+    labels_c = ["H5 BOCPD\n+ AgACI", "Stacked\n(M7)", "GBDT\nAgACI"]
+    dr2_c = [float(h45[("clinico", c)]["dr2"]) for c in cands_c]
+    mw_c = [float(h45[("clinico", c)]["mase_worst"]) for c in cands_c]
+    bars2 = axes[1].bar(
+        labels_c, dr2_c, color=[PALETTE["purple"], PALETTE["sky"], PALETTE["blue"]]
+    )
+    axes[1].axhline(0.25, color=PALETTE["red"], ls="--", lw=1, label="Gate H5 ΔR² = 0,25")
+    for b, v, mw in zip(bars2, dr2_c, mw_c, strict=False):
+        axes[1].text(
+            b.get_x() + b.get_width() / 2,
+            v + 0.008,
+            f"{v:.3f}\n(worst {mw:.3f})",
+            ha="center",
+            fontsize=6.8,
+        )
+    axes[1].set_ylim(0.0, 0.30)
+    axes[1].set_title("H5 — Clínico (rejeitado por 0,012)")
+    axes[1].legend(fontsize=6.5, loc="lower right")
+    fig.suptitle("Fig. 10 — Onda 2 (F51): H4 (respiratório) e H5 (clínico) em 6 folds", fontsize=9)
+    return save_fig(fig, fig_dir, "fig10_wave2_h4_h5.png")
+
+
+def fig_wave3(wave3: dict[str, Any], fig_dir: Path) -> str | None:
+    """Fig. 11 - Onda 3 (F52): H7 trade-off CNES HB (G3 vs dR2) e H8 cauda 2024 W45-W52."""
+    g3 = wave3.get("h7_g3")
+    hb6 = wave3.get("h7_hb_6f")
+    tail_df = wave3.get("h8_tail_df")
+    if not g3 or not hb6 or tail_df is None:
+        return None
+    fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.9))
+    variants = ["cnes_uti_sus_leitos", "cnes_uti_sus_plus_covid_hb", "cnes_uti_sus_max_hb"]
+    v_lbls = ["SUS\n(base)", "SUS +\nCOVID HB", "max(SUS,\nHB)"]
+    ratios = [float(g3[v]["all_10_24"]["max_ratio"]) for v in variants]
+    dr2s = [float(hb6[(v, "demand_mean")]["dr2"]) for v in variants]
+    x = np.arange(len(variants))
+    ax1 = axes[0]
+    ax1.bar(x - 0.18, ratios, 0.34, color=PALETTE["orange"], label="G3 max_ratio")
+    ax1.set_ylabel("G3 max_ratio (menor = melhor)", color=PALETTE["orange"], fontsize=7.5)
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(v_lbls, fontsize=7.2)
+    ax1.set_ylim(0, 10.0)
+    ax1b = ax1.twinx()
+    ax1b.bar(x + 0.18, dr2s, 0.34, color=PALETTE["blue"], label="ΔR² UTI (6f)")
+    ax1b.set_ylabel("ΔR² UTI 6f (maior = melhor)", color=PALETTE["blue"], fontsize=7.5)
+    ax1b.set_ylim(0, 0.11)
+    ax1.set_title("H7 — CNES HB: G3 cai −55%, ΔR² cai −42%", fontsize=8)
+
+    ax2 = axes[1]
+    ws = tail_df["semana_epi"].to_numpy()
+    ax2.plot(ws, tail_df["true_uti"].to_numpy() / 7.0, "o-", color=PALETTE["black"], lw=1.6, label="Real maduro (2025)")
+    ax2.plot(ws, tail_df["obs_uti"].to_numpy() / 7.0, "s--", color=PALETTE["gray"], lw=1.2, label="Censurado (2024-12)")
+    ax2.plot(ws, tail_df["pred_uti_wom"].to_numpy() / 7.0, "^-", color=PALETTE["red"], lw=1.5, label="H8 WoM CL (+30% Dez)")
+    ax2.axvline(48.5, color=PALETTE["purple"], ls=":", lw=1.0)
+    ax2.text(46.5, 1820, "Nov\n2,7%", fontsize=6.8, color=PALETTE["green"], ha="center")
+    ax2.text(50.5, 1820, "Dez\n+30,1%", fontsize=6.8, color=PALETTE["red"], ha="center")
+    ax2.set_xlabel("Semana ISO (2024 W45–W52)")
+    ax2.set_ylabel("UTI (leitos/dia)")
+    ax2.set_title("H8 — Cauda 2024: aceleração fiscal Dez", fontsize=8)
+    ax2.legend(fontsize=6.2, loc="lower left")
+    fig.suptitle("Fig. 11 — Onda 3 (F52): H7 (CNES HB) e H8 (triângulo de diárias SIH)", fontsize=9)
+    return save_fig(fig, fig_dir, "fig11_wave3_h7_h8.png")
+
+
 # --------------------------------------------------------------------------- #
 # HTML + Validação
 # --------------------------------------------------------------------------- #
@@ -1135,17 +1299,17 @@ def build_html(data: dict[str, Any]) -> str:
     srag_n_rows = int(srag_prof.get("registros_rs_total", 241409))
     srag_note = (
         f"Agregada (2019–2025 ≤44; {srag_n_rows:,} reg. originais); "
-        "F43 rejeitada / H2–H3 planejado"
+        "F43 e F51 (H2/H3) rejeitadas"
     ).replace(",", ".")
 
     sources = [
-        ["SIH-SUS", "Sistema de Informações Hospitalares (DATASUS)", "Ativa", "Demanda e diárias de UTI/clínico/respiratório"],
-        ["CNES", "Cadastro Nacional de Estabelecimentos de Saúde", "Ativa", "Capacidade instalada e leitos SUS/existentes"],
+        ["SIH-SUS", "Sistema de Informações Hospitalares (DATASUS)", "Ativa (+ triângulo diárias 2024–25)", "Demanda, diárias UTI/clínico/respiratório e auditoria H8"],
+        ["CNES", "Cadastro Nacional de Estabelecimentos de Saúde", "Ativa (+ habilitações HB 2010–25)", "Capacidade SUS/existente (modelo) e HB diagnóstico G3 (H7)"],
         ["IBGE", "Malhas e população municipal", "Ativa", "Mapa município → região de saúde"],
         ["NASA POWER", "Reanálise meteorológica diária", "Ativa", "Chuva, API, vento, umidade"],
         ["ERA5-Land", "Reanálise climática europeia (grade 0,1°)", "Ativa", "Chuva, umidade do solo e validação anti-G6"],
         ["MapBiomas", "Uso e cobertura do solo", "Ativa", "Estáticas estruturais ponderadas anti-MAUP"],
-        ["ANA HidroWeb", "Cotas e vazões fluviométricas", "Fallback Zenodo", "Sinal físico de enchente"],
+        ["ANA HidroWeb / Zenodo", "Cotas fluviométricas e Zenodo 16929471", "Encerrado V1 (H6 parada)", "Zenodo cobre apenas 3 cheias 2023–24; GEFS quebra v11→v12"],
         ["SIVEP-Gripe / SRAG", "Vigilância de SRAG (influenza/COVID/VSR)", srag_note, "Agregados UTI/não-UTI vintage (supressão n < 5; raw expurgado)"],
         ["SINAN", "Agravos de notificação (leptospirose/dengue)", "Parcial (dengue ok; lepto bloqueado)", "Onda 2 pós-enchente"],
         ["NOAA CPC", "Índices ENSO (ONI)", "Ativa", "Teleconexão climática com publication lag causal"],
@@ -1189,6 +1353,12 @@ def build_html(data: dict[str, Any]) -> str:
         ["B4 multi-horizonte / B5 tendência (F39)", "ΔR²/fase", "Sem ganho confiável após corrigir vazamento"],
         ["e-SUS SG (F45 / A17)", "Nowcast sindrômico", "Bloqueado (403) e sem histórico pré-2020"],
         ["Nowcast da cauda 2025 (F46)", "Correção Chain-Ladder", "Corrige internações, não diárias"],
+        ["H5 — BOCPD/EWMA causal (F51)", "Regime clínico/UTI", "Clínico MASE_worst −2,34%, mas ΔR² 0,2384 &lt; 0,25 (margem mínima)"],
+        ["H2 — OnsetSurgeDetector + B19 (F51)", "Detecção onset t+1..3", "UTI Recall@lead≥2 = 0,109 &lt; 0,35 (critério de parada)"],
+        ["H3 — SRAG não-UTI vintage (F51)", "DT_DIGITA ≤ t₀", "UTI ΔR² −0,025; resp. +0,013 &lt; +0,02 (lag 9–22d anula lead)"],
+        ["H7 — CNES HB + cap_median (F52)", "Denominador G3", "HB corta G3 −55%, mas derruba ΔR² −41%..−97%; cap_median piora uti_total"],
+        ["H8 — Triângulo diárias SIH (F52)", "Cauda W45–W52 2024", "WMAPE 16,07% UTI / 12,57% PD &gt;&gt; 5% (aceleração fiscal de dez.)"],
+        ["H6 — Zenodo 16929471 + GEFS (F52)", "Cotas/chuva no F03", "Critério de parada: Zenodo só 3 cheias 2023–24; GEFS quebra v11→v12"],
     ]
     rej_tbl = table(["Experimento", "Alvo", "Veredito"], rejected, "small")
 
@@ -1201,15 +1371,15 @@ def build_html(data: dict[str, Any]) -> str:
     limits = [
         [
             f"Erro de fase de {pt(min(phase7.values()), 1)}–{pt(max(phase7.values()), 1)} semanas",
-            "Fig. 8; features defasadas (y_origin +2, roll4 +3–4)",
-            "Detector de onset com rótulo SRAG (H2) e re-piloto não-UTI vintage (H3)",
-            "Pré-registro Onda 2",
+            "Fig. 8; H2 e H3 rejeitados em F51 (lag SRAG 9–22d)",
+            "Assumir nowcast em UTI; usar H4 (ridge_monotone_agaci) em respiratório (−0,9 sem.)",
+            "Estrutural V1",
         ],
         [
             f"Persistência domina UTI (MASE {pt(mase7['uti_adulto'], 3)})",
-            "16+ experimentos rejeitados (ENSO, Δ, neural, capacidade, F43)",
-            "Assumir nowcast calibrado + testar Ridge monotônico (H4) / BOCPD (H5)",
-            "Onda 2 planejada",
+            "22 experimentos rejeitados (F20–F52); ΔR² UTI ≈ 0,075",
+            "Comunicar explicitamente como nowcast calibrado + bandas AgACI ≥ 80%",
+            "Confirmado (F51/F52)",
         ],
         [
             f"2020–2021 são regime ({pt(data['pandemic']['ratio_2021'], 2)}× vs. 2019)",
@@ -1218,40 +1388,39 @@ def build_html(data: dict[str, Any]) -> str:
             "Mitigado (ADR-0012)",
         ],
         [
-            "CNES subcontado em 2020–2022",
-            "25,5% dos estabelecimentos com UTI em 2021 sem cama declarada",
-            "Testar habilitações HB + <code>capacity_median</code> em Onda 3 (H7)",
-            "Condicional Onda 3",
+            "CNES subcontado em 2020–2022 (G3 FAIL)",
+            "H7 (F52): HB corta G3 −55% mas derruba ΔR² em −41%..−97%",
+            "Manter SUS + demand_mean no modelo (ADR-0009/0010); usar HB só em diagnóstico",
+            "Auditado (F52)",
         ],
         [
             "Censura de cauda em 2025 (G4 FAIL)",
-            f"Queda de {pt(g4_obs_pct, 1)}% nas 4 últimas semanas",
-            "Truncamento programático em <code>semana_epi &lt;= 44</code> (ADR-0011 Opção A)",
-            "Enforced",
+            f"Queda de {pt(g4_obs_pct, 1)}%; H8 provou aceleração fiscal em dez. (+30%)",
+            "Manter truncamento programático em <code>semana_epi &lt;= 44</code> (ADR-0011 Opção A)",
+            "Enforced (F52)",
         ],
         [
-            "ANA HidroWeb instável (401)",
-            "Runbook de acesso",
-            "Fallback Zenodo IPH-UFRGS + cotas GEFS na Onda 3 (H6)",
-            "Ativo",
+            "Cotas fluviométricas / GEFS sem série contínua",
+            "H6 (F52): Zenodo 16929471 só 3 cheias; GEFS quebra v11→v12 em 2020-09",
+            "Manter F03 semanal causal sobre ERA5-Land/NASA POWER até série nacional V2",
+            "Encerrado V1 (F52)",
         ],
         [
-            "V2 nacional sem orçamento",
+            "V2 nacional sem orçamento executado",
             "ADR-0008 / plano V2",
-            "Extração incremental por UF com <code>dry_run</code> e teto de custo",
-            "Planejado V2",
+            "Extração incremental por UF com <code>dry_run</code> e teto de custo após M2 (2026)",
+            "Próxima etapa (V2)",
         ],
     ]
-    lim_tbl = table(["Limitação", "Evidência", "Contorno proposto", "Status"], limits, "small")
+    lim_tbl = table(["Limitação", "Evidência", "Contorno adotado", "Status"], limits, "small")
 
     new_methods = [
-        ("H4 — Constrained Ridge + AgACI", "Onda 2 (pré-registrada)", "Ridge linear com restrição de não negatividade nas features hidrológicas, visando reduzir as violações monotônicas observadas no ridge_pooled."),
-        ("H5 — BOCPD / EWMA causal", "Onda 2 (pré-registrada)", "Detector bayesiano de ponto de mudança no stacked_delta_agaci sem depender de quantis futuros."),
-        ("H2/H3 — Detector SRAG não-UTI vintage", "Onda 2 (pré-registrada)", "Uso de srag_non_uti_region_week_vintage.parquet (DT_DIGITA &lt;= t0, n &gt;= 5) como rótulo de onset e sinal respiratório."),
-        ("Hetero-ST-GNN", "Fronteira V2 (Brasil)", "Grafo espaço-temporal heterogêneo para fluxos intermunicipais e transbordamento entre regiões."),
+        ("H4 — Ridge Monotônico + AgACI (ACEITO em respiratório)", "Onda 2 concluída (F51)", "Venceu gbdt_agaci em 5/6 folds de respiratório (MASE pooled 0,8640, ΔR² 0,2238, fase 5,50 sem., 0 violações vs. 1.494 em ridge_pooled). Disponível via --models ridge_monotone_agaci."),
+        ("Marco M2 — Avaliação única no Holdout 2026", "Próximo marco V1", "Descongelamento único e congelado de 2026 somente após fechamento das competências de 2025 (G4 &lt;= 10%), mantendo gbdt_agaci (ADR-0012) e H4 pré-registrados."),
+        ("Hetero-ST-GNN", "Fronteira V2 (Brasil)", "Grafo espaço-temporal heterogêneo para fluxos intermunicipais e transbordamento entre regiões nas 27 UFs."),
         ("TimesFM 2.5 (Apache-2.0)", "Fronteira V2 (Brasil)", "Foundation model zero-shot para regiões com histórico curto na escala nacional."),
         ("PyMC NUTS + pymoo Pareto", "Auditoria e prontidão", "Pooling bayesiano Região ⊂ Bacia e otimização multiobjetivo de contingência hospitalar."),
-        ("Leave-UF-Out", "Validação externa V2", "Medir transportabilidade entre estados brasileiros antes da adoção pública."),
+        ("Leave-UF-Out / Leave-Basin-Out", "Validação externa V2", "Medir transportabilidade entre estados e biomas brasileiros antes de qualquer adoção pública."),
     ]
     new_cards = "".join(card(t, f"<p><i>{sub}</i></p><p>{desc}</p>") for t, sub, desc in new_methods)
 
@@ -1314,6 +1483,30 @@ def build_html(data: dict[str, Any]) -> str:
                 "<p><b>Por quê:</b> evita prever frações de internação em séries de contagem.</p>",
             ),
             card(
+                "Ridge monotônico restrito + AgACI (H4 — desafiante aceito em respiratório, F51)",
+                "<p><b>Sigla:</b> <code>ConstrainedMonotonicRidgeForecaster</code> (<code>ridge_monotone_agaci</code>).</p>"
+                "<p><b>Onde:</b> alvo respiratório (opt-in via <code>--models ridge_monotone_agaci</code>).</p>"
+                "<p><b>Como:</b> regressão Ridge sobre o delta-ocupação resolvida via <code>L-BFGS-B</code> com "
+                "restrição <code>bounds &gt;= 0</code> nas features hidrológicas (e projeção pós-otimização), "
+                "acoplada a intervalos adaptativos <code>AgACI</code>.</p>"
+                "<p><b>Por quê:</b> elimina 100% das 1.494 violações monotônicas do <code>ridge_pooled</code> e "
+                "vence o campeão em 5/6 folds de respiratório (ΔR² 0,2238, cobertura 80,5%).</p>",
+            ),
+            card(
+                "Change-Point Stacked + AgACI (H5 — opt-in, F51)",
+                "<p><b>Sigla:</b> <code>ChangePointStackedAgaciForecaster</code> (<code>bocpd_stacked_agaci</code>).</p>"
+                "<p><b>Como:</b> detector online causal CUSUM/EWMA sobre inovações passadas de <code>y_origin</code> "
+                "(limiar congelado em <code>cal_df</code>) para ponderar P50 exógeno + âncora com <code>AgACI</code>.</p>"
+                "<p><b>Por quê:</b> reduz <code>MASE_worst</code> em clínico (−2,34%), mas falha ΔR² ≥ 0,25 por 0,012.</p>",
+            ),
+            card(
+                "Detector Causal de Onset (H2 — diagnóstico, F51)",
+                "<p><b>Sigla:</b> <code>OnsetSurgeDetector</code> (<code>demand/onset_detector.py</code>).</p>"
+                "<p><b>Como:</b> classifica entrada real em surto (<code>y₀ &lt; 1,05×roll12</code> cruzando "
+                "<code>≥ 1,15×roll12</code> em <code>t+1..t+3</code>), bloqueando colunas <code>*_final</code> em X.</p>"
+                "<p><b>Por quê:</b> corrige o viés pós-pico de F40 e prova que sem líder sem lag o recall em UTI cai a 11%.</p>",
+            ),
+            card(
                 "Neural quantílico (MLP) — rejeitado",
                 "<p><b>Onde:</b> spike metodológico, candidato opt-in.</p>"
                 "<p><b>Como:</b> MLP com cabeça P10–P95 otimizada por função de perda quantílica.</p>"
@@ -1339,6 +1532,9 @@ def build_html(data: dict[str, Any]) -> str:
         ("LGPD (n &lt; 5)", "Supressão de pequenas células nas saídas publicadas e agregados SRAG; zero PII e zero microdados individuais em disco (ADR-0005 Opção B)."),
         ("ENSO", "El Niño–Oscilação Sul: teleconexão climática (ONI com publication lag causal) que modula chuva no Sul do Brasil."),
         ("Ex-ante vs. ex-post", "Previsão com informação estritamente disponível em t₀ vs. análise retrospectiva completa."),
+        ("ΔR² da mudança", "Parcela da variância da variação semanal (y − y_origin) explicada pelo modelo; 0 equivale à persistência e ≥ 0,20 é o piso de habilidade preditiva."),
+        ("Triângulo de atraso (Chain-Ladder)", "Matriz de desenvolvimento por semana do evento × defasagem de faturamento SIH; em H8 revelou aceleração fiscal não-estacionária em dezembro."),
+        ("CNES HB (Habilitações)", "Tabela ministerial de portarias de habilitação de leitos (ex.: código 2612 UTI Adulto COVID-19); reduz G3 (−55%) mas gera degraus artificiais no denominador preditivo."),
     ]
     encyclo_html = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in encyclo)
 
@@ -1395,6 +1591,176 @@ def build_html(data: dict[str, Any]) -> str:
 
     pandemic = data["pandemic"]
     g4_2025_badge = f"G4 2025 {gates25['G4']['status']} ({pt(g4_obs_pct, 1)}%)"
+
+    # Seções dinâmicas da Onda 2 (F51: H4, H5, H2, H3) e Onda 3 (F52: H7, H8, H6)
+    wave2_html = ""
+    w2_art = data.get("wave2") or {}
+    if w2_art:
+        w2_parts: list[str] = [
+            "<h3>4.7 Onda 2 (F51): Experimentos pré-registrados (H4, H5, H2 e H3)</h3>",
+            "<p>Todos os experimentos da Onda 2 foram executados sobre o baseline saneado "
+            "(6 folds 2019–2024 + diagnóstico 2025 ≤44, <code>seed=42</code>, zero leitura de 2026) "
+            "com critérios de aceitação congelados antes da execução:</p>",
+        ]
+        if data["figs"].get("wave2"):
+            w2_parts.append(
+                f"<figure class='fig'>{b64img(data['figs']['wave2'], 'Onda 2 H4 e H5')}"
+                "<figcaption><b>Fig. 10</b> — Onda 2 (F51): à esquerda, <code>H4</code> "
+                "(<code>ridge_monotone_agaci</code>) supera <code>gbdt_agaci</code> em respiratório "
+                "cruzando ΔR² = 0,20 com 0 violações; à direita, <code>H5</code> reduz o pior fold "
+                "em clínico mas falha o gate ΔR² ≥ 0,25 por 0,012.</figcaption></figure>"
+            )
+        h45 = w2_art.get("h45_6f", {})
+        if h45:
+            h45_rows: list[list[str]] = []
+            for tgt, cand, tag in (
+                ("respiratorio", "ridge_monotone_agaci", "H4 (ACEITO desafiante)"),
+                ("respiratorio", "gbdt_agaci", "Campeão (ref.)"),
+                ("respiratorio", "ridge_pooled", "Legado (inválido)"),
+                ("clinico", "bocpd_stacked_agaci", "H5 (Rejeitado ΔR² &lt; 0,25)"),
+                ("clinico", "gbdt_agaci", "Campeão (ref.)"),
+                ("uti_adulto", "ridge_monotone_agaci", "H4 (perde em UTI)"),
+                ("uti_adulto", "bocpd_stacked_agaci", "H5 (worst inalterado)"),
+                ("uti_adulto", "gbdt_agaci", "Campeão (ref.)"),
+            ):
+                rec = h45.get((tgt, cand))
+                if rec:
+                    h45_rows.append(
+                        [
+                            TARGET_LABEL[tgt],
+                            f"<code>{html.escape(cand)}</code>",
+                            pt(float(rec["mase_pooled"]), 4),
+                            pt(float(rec["mase_worst"]), 4),
+                            pt(float(rec["cov"]) * 100, 1) + "%",
+                            pt(float(rec["dr2"]), 4),
+                            pt(float(rec["peak"]), 2),
+                            str(int(rec["viol"])),
+                            tag,
+                        ]
+                    )
+            w2_parts.append(
+                table(
+                    ["Alvo", "Modelo", "MASE pool", "MASE worst", "Cov. 6f", "ΔR² 6f", "Fase", "Viol.", "Veredito"],
+                    h45_rows,
+                    "small",
+                )
+            )
+        h2_sum = w2_art.get("h2", {})
+        if h2_sum:
+            h2_rows = [
+                [
+                    html.escape(lbl),
+                    f"{v['pr_auc_beats_prev_folds']}/{v['n_folds']}",
+                    pt(float(v["prevalence_median"]), 4),
+                    pt(float(v["pr_auc_median"]), 4),
+                    pt(float(v["precision_median"]), 4),
+                    pt(float(v["recall_lead_ge_2_median"]), 4),
+                    pt(float(v["lead_time_median"]), 1) if v.get("lead_time_median") is not None else "n/a",
+                ]
+                for key, lbl in (
+                    ("h2a_uti_base", "H2a — UTI base (6f, parada <0,35)"),
+                    ("h2b_uti_srag", "H2b — UTI + SRAG vintage (4f)"),
+                    ("h2c_resp_srag", "H2c — Respiratório + SRAG (4f)"),
+                    ("h2d_srag_wave_b19", "H2d — Onda SRAG B19 sem *_final (4f)"),
+                )
+                if (v := h2_sum.get(key)) is not None
+            ]
+            w2_parts.append(
+                table(
+                    ["Cenário H2 (OnsetSurgeDetector)", "PR-AUC&gt;prev", "Prev.", "PR-AUC", "Prec.", "Rec@lead≥2", "Lead (sem.)"],
+                    h2_rows,
+                    "small",
+                )
+            )
+        h3_list = w2_art.get("h3", [])
+        if h3_list:
+            h3_rows = [
+                [
+                    TARGET_LABEL.get(str(r["target"]), str(r["target"])),
+                    f"<code>{html.escape(str(r['candidate']))}</code>",
+                    f"{pt(float(r['mase_pool_base_21_24']), 4)} → {pt(float(r['mase_pool_srag_21_24']), 4)}",
+                    f"{pt(float(r['dr2_base_21_24']), 4)} → {pt(float(r['dr2_srag_21_24']), 4)}",
+                    f"{int(r['wins_4'])}/4",
+                    f"+{pt(float(r['max_reg_pct']), 2)}%",
+                ]
+                for r in h3_list
+            ]
+            w2_parts.append(
+                table(
+                    ["Alvo H3 (SRAG não-UTI vintage 2021–24)", "Modelo", "MASE pool (base → +SRAG)", "ΔR² (base → +SRAG)", "Vitórias", "Max reg."],
+                    h3_rows,
+                    "small",
+                )
+            )
+        wave2_html = "".join(w2_parts)
+
+    wave3_html = ""
+    w3_art = data.get("wave3") or {}
+    if w3_art:
+        w3_parts: list[str] = [
+            "<h3>4.8 Onda 3 (F52): Dados e governança física (H7, H8 e H6)</h3>",
+            "<p>Avaliação condicional com consultas BigQuery parametrizadas dentro do teto "
+            "<code>PREVISAO_MAX_BQ_MB = 2000 MB</code> e selo estrito <code>ano &lt;= 2025</code> "
+            "(zero leitura de 2026):</p>",
+        ]
+        if data["figs"].get("wave3"):
+            w3_parts.append(
+                f"<figure class='fig'>{b64img(data['figs']['wave3'], 'Onda 3 H7 e H8')}"
+                "<figcaption><b>Fig. 11</b> — Onda 3 (F52): à esquerda, <code>H7</code> mostra que "
+                "habilitações CNES (<code>HB</code>) cortam G3 pela metade mas derrubam ΔR² em UTI; "
+                "à direita, <code>H8</code> evidencia que a aceleração fiscal de dezembro gera +30,1% "
+                "de sobrestimação no Chain-Ladder em W49–W52.</figcaption></figure>"
+            )
+        g3_w3 = w3_art.get("h7_g3", {})
+        hb6_w3 = w3_art.get("h7_hb_6f", {})
+        if g3_w3 and hb6_w3:
+            h7_rows = [
+                [
+                    f"<code>{html.escape(v)}</code>",
+                    pt(float(g3_w3[v]["all_10_24"]["max_ratio"]), 4),
+                    str(int(g3_w3[v]["all_10_24"]["viol_gt_130"])),
+                    f"{pt(float(g3_w3[v]['all_10_24']['zero_cap_pct']), 2)}%",
+                    pt(float(hb6_w3[(v, "demand_mean")]["mase_pooled"]), 4),
+                    pt(float(hb6_w3[(v, "demand_mean")]["dr2"]), 4),
+                    pt(float(hb6_w3[(v, "capacity_median")]["dr2"]), 4),
+                ]
+                for v in ("cnes_uti_sus_leitos", "cnes_uti_sus_plus_covid_hb", "cnes_uti_sus_max_hb", "cnes_uti_sus_union_hb")
+                if v in g3_w3 and (v, "demand_mean") in hb6_w3
+            ]
+            w3_parts.append(
+                table(
+                    ["H7 — Denominador CNES (uti_adulto)", "G3 max", "Viol.&gt;1,3", "Cap. zero", "MASE pool (dm)", "ΔR² (dm)", "ΔR² (cap_med)"],
+                    h7_rows,
+                    "small",
+                )
+            )
+        h8_w3 = w3_art.get("h8", {})
+        h8_mw = h8_w3.get("monthly_and_wom_2024", {})
+        if h8_mw:
+            h8_rows = [
+                ["Bruto censurado (ano_cmpt=2024)", "Diárias UTI", pt(float(h8_w3["uti_diarias_raw_censored"]["wmape_pct"]), 2) + "%", pt(float(h8_w3["uti_diarias_raw_censored"]["bias_pct"]), 2) + "%", "—", "—"],
+                ["Chain-Ladder semanal direto (H8)", "Diárias UTI", pt(float(h8_w3["uti_diarias_cl_direct_h8"]["wmape_pct"]), 2) + "%", "+" + pt(float(h8_w3["uti_diarias_cl_direct_h8"]["bias_pct"]), 2) + "%", "—", "—"],
+                ["Chain-Ladder mensal WoM (F46 adm.)", "Diárias UTI", pt(float(h8_mw["w45_52_uti_adm_wom_f46"]["wmape_pct"]), 2) + "%", pt(float(h8_mw["w45_52_uti_adm_wom_f46"]["bias_pct"]), 2) + "%", "—", "—"],
+                ["Chain-Ladder mensal WoM direto (H8)", "Diárias UTI", pt(float(h8_mw["w45_52_uti_wom_cl"]["wmape_pct"]), 2) + "%", "+" + pt(float(h8_mw["w45_52_uti_wom_cl"]["bias_pct"]), 2) + "%", pt(float(h8_mw["w45_48_nov_uti_wom_cl"]["wmape_pct"]), 2) + "%", pt(float(h8_mw["w49_52_dec_uti_wom_cl"]["wmape_pct"]), 2) + "%"],
+                ["Chain-Ladder mensal WoM direto (H8)", "Pacientes-dia", pt(float(h8_mw["w45_52_pd_wom_cl"]["wmape_pct"]), 2) + "%", "+" + pt(float(h8_mw["w45_52_pd_wom_cl"]["bias_pct"]), 2) + "%", pt(float(h8_mw["w45_48_nov_pd_wom_cl"]["wmape_pct"]), 2) + "%", pt(float(h8_mw["w49_52_dec_pd_wom_cl"]["wmape_pct"]), 2) + "%"],
+            ]
+            w3_parts.append(
+                table(
+                    ["H8 — Método (cauda 2024 W45–W52)", "Unidade", "WMAPE 8s", "Viés 8s", "Nov (W45–48)", "Dez (W49–52)"],
+                    h8_rows,
+                    "small",
+                )
+            )
+        if w3_art.get("h6"):
+            w3_parts.append(
+                "<div class='box alert'><b>H6 (Zenodo 16929471 + NOAA GEFS) — Critério de parada disparado:</b> "
+                "o dicionário oficial do Zenodo IPH-UFRGS cobre exclusivamente os 3 eventos de set/2023, nov/2023 e "
+                "mai/2024 (sem série contínua 2010–2022 para treino causal OOF), e o arquivo <code>NOAA GEFS</code> "
+                "sofre quebra estrutural de resolução/física em 2020-09-23 (<code>GEFSv11 → GEFSv12</code>, "
+                "com <code>reforecast</code> encerrando em 2020), somado ao oráculo perfeito de chuva futura "
+                "em F41 já ter resultado em ganho nulo de ΔR².</div>"
+            )
+        wave3_html = "".join(w3_parts)
 
     return f"""<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
@@ -1676,6 +2042,8 @@ com corte programático exclusivo em <code>semana_epi &lt;= 44</code> (sem trunc
 (mediana regional {pt(pandemic['median_region_2021'], 2)}×). O <code>AgACI</code> elevou a
 cobertura 6-fold em relação ao conformal estático em todos os alvos (ex.: UTI adulto
 {pt(float(s6[('uti_adulto', 'gbdt_conformal')]['coverage_median']) * 100, 1)}% → {pt(cov6['uti_adulto'] * 100, 1)}%).</div>
+{wave2_html}
+{wave3_html}
 </div>
 
 <!-- CAPÍTULO 5 -->
@@ -1728,12 +2096,14 @@ modelo preditivo de mudança. O campeão atual (<code>{CHAMPION}</code>, ΔR² U
 <h3>6.4 Novos métodos e hipóteses pré-registradas (Ondas 2 e 3 / V2)</h3>
 {new_cards}
 
-<div class="box ok"><b>Conclusão geral:</b> a linha de base saneada <code>{html.escape(run_id)}</code>
-consolida a arquitetura V1 livre dos vazamentos auditados (<code>M1–M12</code>, <code>D1–D5</code>),
-com holdout <b>2026 lacrado</b>, 2025 provisório truncado em <code>semana &lt;= 44</code> e
-conformidade LGPD estrita. O sistema entrega um <b>nowcast calibrado de duas semanas</b> com
-cobertura ≥ 80% em todos os 4 alvos e 0 violações monotônicas — exclusivamente para pesquisa
-metodológica, jamais para decisão clínica ou operacional ao vivo.</div>
+<div class="box ok"><b>Conclusão geral:</b> concluídas integralmente as <b>Ondas 1, 2 e 3</b>
+(<code>v20_clean_baseline</code>, <code>F48–F52</code>), o projeto V1 RS encerra o ciclo sem vazamentos
+(<code>M1–M12</code>, <code>D1–D5</code>), com holdout <b>2026 lacrado</b>, 2025 provisório truncado em
+<code>semana &lt;= 44</code> (reforçado por <code>H8</code>) e conformidade LGPD estrita (<code>ADR-0005</code>
+Opção B). O campeão unificado <b>{CHAMPION}</b> (<code>ADR-0012</code>) entrega <b>nowcast calibrado de duas
+semanas</b> com cobertura ≥ 80% nos 4 alvos e 0 violações monotônicas, complementado pelo desafiante
+especializado <code>ridge_monotone_agaci</code> (<code>H4</code>) em respiratório — exclusivamente para
+pesquisa metodológica, jamais para decisão clínica ou operacional ao vivo.</div>
 
 <p style="margin-top:12px;font-size:7.8pt;color:#5a6b7a">Reprodutibilidade:
 <code>uv run --no-sync --with pypdf --with reportlab python scripts/build_relatorio_tecnico.py</code> ·
@@ -1864,9 +2234,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--hygiene-2025", type=Path, default=Path("reports/hygiene/rs_v3_2025.json")
     )
     parser.add_argument("--audit-dir", type=Path, default=Path("reports/audit"))
-    parser.add_argument(
-        "--output-dir", type=Path, default=Path("docs/RELEASES/v2.0.0-relatorio-tecnico")
-    )
+    parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--html-out", type=Path, default=Path("reports/relatorios"))
     parser.add_argument("--version", type=str, default=None)
     parser.add_argument("--skip-pdf", action="store_true")
@@ -1890,7 +2258,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     hyg24_path = _resolve(root, args.hygiene_2024)
     hyg25_path = _resolve(root, args.hygiene_2025)
     audit_dir = _resolve(root, args.audit_dir)
-    out_dir = _resolve(root, args.output_dir)
+    out_dir_rel = args.output_dir or Path(f"docs/RELEASES/{version}-relatorio-tecnico")
+    out_dir = _resolve(root, out_dir_rel)
     fig_dir = out_dir / "figures"
     html_out = _resolve(root, args.html_out)
 
@@ -1908,6 +2277,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     hygiene_2024 = load_hygiene(hyg24_path)
     hygiene_2025 = load_hygiene(hyg25_path)
     verification = load_verification_metrics(audit_dir)
+    wave2_art = load_wave2_artifacts(root)
+    wave3_art = load_wave3_artifacts(root)
 
     panel_2024 = filter_provisional_panel(pl.read_parquet(panel_2024_path))
     panel_2025 = filter_provisional_panel(pl.read_parquet(panel_2025_path), max_2025_week=44)
@@ -1919,7 +2290,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     )
     cap_rows = compute_capacity_contradictions(panel_2025)
 
-    figs = {
+    figs: dict[str, Any] = {
         "mase": fig_mase(summary, fig_dir),
         "coverage": fig_coverage(summary, fig_dir),
         "folds": fig_folds(folds, fig_dir),
@@ -1929,6 +2300,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
         "hygiene": fig_hygiene(hygiene_2024, hygiene_2025, fig_dir),
         "phase": fig_phase(summary, fig_dir),
         "skill": fig_delta_skill(summary, fig_dir),
+        "wave2": fig_wave2(wave2_art, fig_dir),
+        "wave3": fig_wave3(wave3_art, fig_dir),
     }
 
     gen_date = str(manifest.get("generated_at_utc", ""))[:10] or date.today().isoformat()
@@ -1954,12 +2327,14 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
         "sim_rows": sim_rows,
         "state_ranking": _load_state_ranking(panel_2024),
         "wave2_rows": _load_wave2_rows(panel_2024, srag_vintage_path),
+        "wave2": wave2_art,
+        "wave3": wave3_art,
         "pandemic": compute_pandemic_stats(panel_2024),
         "inventory": inventory(root),
         "adrs": adr_rows(root),
         "pending": PENDING_ITEMS,
         "figs": figs,
-        "sha": manifest.get("git_sha") or _git_sha(root),
+        "sha": _git_sha(root) or manifest.get("git_sha", ""),
     }
 
     html_text = build_html(data)

@@ -10,7 +10,7 @@ contrafactual e — desde a `v1.3.0` — **um comando único** que roda 13 model
 compara leitos observados e preditos e emite um relatório em PDF.
 
 [![CI](https://github.com/eduardorwll/Previsao-de-leitos/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/eduardorwll/Previsao-de-leitos/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v2.0.0-0f766e)](https://github.com/eduardorwll/Previsao-de-leitos/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/badge/release-v2.1.0-0f766e)](https://github.com/eduardorwll/Previsao-de-leitos/releases/tag/v2.1.0)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![uv](https://img.shields.io/badge/managed%20by-uv-DE5FE9)](https://docs.astral.sh/uv/)
 [![Ruff](https://img.shields.io/badge/lint-ruff-261230)](https://docs.astral.sh/ruff/)
@@ -75,7 +75,7 @@ uma limitação de causa epidêmica conhecida e registrada em
 [pontos pendentes](docs/runbooks/acesso-bases-pendentes.md).
 
 Relatórios completos com tabelas por região, calibração, catraca e contrafactuais:
-[Relatório Técnico v2.0.0 (PDF, 6 capítulos)](docs/RELEASES/v2.0.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_0_0.pdf) ·
+[Relatório Técnico v2.1.0 (PDF, 25 páginas, Ondas 1–3)](docs/RELEASES/v2.1.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_1_0.pdf) ·
 [Dossiê Master v1.4.0 (PDF)](docs/RELEASES/v1.4.0-dossie/relatorio_execucao_completo.pdf) ·
 [Benchmark](docs/benchmark/README.md) ·
 [Padrão de relatório PDF](docs/guides/padrao-relatorio-tecnico-pdf.md) ·
@@ -229,8 +229,9 @@ entradas e versões de ambiente.
 | Documento | Finalidade |
 | :--- | :--- |
 | **[Mapa de Progresso](docs/PROGRESSO.md)** | Etapas, features (`F00–F50`) e status com marcação de progresso |
+| **[Release v2.1.0](docs/RELEASES/v2.1.0.md)** | Notas da release: consolidação V1 RS (Ondas 1–3, `F48–F52`, `H4` aceito em respiratório) |
+| **[Relatório Técnico v2.1.0 (PDF)](docs/RELEASES/v2.1.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_1_0.pdf)** | 25 páginas desde o zero, 11 figuras 300 DPI, 6-fold vs. 7-fold, Ondas 2–3 (`F51–F52`) e contrafactuais `BSTS`/`SimPy` |
 | **[Release v2.0.0](docs/RELEASES/v2.0.0.md)** | Notas da release: `v20_clean_baseline`, `ADR-0012` e saneamento Onda 1 |
-| **[Relatório Técnico v2.0.0 (PDF)](docs/RELEASES/v2.0.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_0_0.pdf)** | 6 capítulos, 9 figuras 300 DPI, 6-fold vs. 7-fold, Onda 2/SRAG e contrafactuais `BSTS`/`SimPy` |
 | **[Release v1.4.0](docs/RELEASES/v1.4.0.md)** | Notas da release: régua de backtest, diagnóstico de fase e infraestrutura ENSO |
 | **[Dossiê Master v1.4.0 (PDF)](docs/RELEASES/v1.4.0-dossie/relatorio_execucao_completo.pdf)** | Marco M1: 6 capítulos, scorecard de higiene, contrafactuais `SimPy` e pontos pendentes |
 | **[Features F48–F50 (Onda 1)](docs/features/50-baseline-limpo-v20-e-relatorio-pdf.md)** | Saneamento `M1–M12`, `D1–D5`, `H1`, `C-09` e `v20_clean_baseline` |

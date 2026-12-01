@@ -4,7 +4,15 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
 
 ## [Unreleased]
 
+### Planned
+- **Marco `M2` (Holdout `2026` lacrado):** avaliação final única e congelada no holdout prospectivo `2026` após fechamento das competências de `2025` (`G4 <= 10%`) e, na sequência, **Etapa 4 — V2 Brasil** (`Leave-UF-Out` / `Leave-Basin-Out`).
+
+## [2.1.0] — 2026-12-01
+
+Consolidação completa das **Ondas 2 (`F51`) e 3 (`F52`)** e emissão do **Relatório Técnico-Científico `v2.1.0`** (25 páginas, 11 figuras 300 DPI) abordando o projeto integralmente desde o zero. Notas em [docs/RELEASES/v2.1.0.md](docs/RELEASES/v2.1.0.md).
+
 ### Added
+- **Relatório Técnico `v2.1.0` ([docs/RELEASES/v2.1.0-relatorio-tecnico/](docs/RELEASES/v2.1.0-relatorio-tecnico/)):** gerador `scripts/build_relatorio_tecnico.py` expandido com carregadores dinâmicos para Onda 2 (`Fig. 10`, Seção 4.7) e Onda 3 (`Fig. 11`, Seção 4.8), cartões dos novos modelos (`ridge_monotone_agaci`, `bocpd_stacked_agaci`, `OnsetSurgeDetector`), enciclopédia ampliada e trilha consolidada de 22 experimentos rejeitados.
 - **Onda 2 — Experimentos Pré-Registrados `H4`, `H5`, `H2` e `H3` (`F51`, [docs/features/51-onda2-experimentos-h4-h5-h2-h3.md](docs/features/51-onda2-experimentos-h4-h5-h2-h3.md)):**
   - **`H4` (`ridge_monotone_agaci`, aceito como desafiante especializado em `respiratorio`):** `ConstrainedMonotonicRidgeForecaster` (`demand/wave2_models.py`, restrição exata `>= 0` em features hidrológicas via `L-BFGS-B` com `bounds` + `AgACI`) vence `gbdt_agaci` em `5/6` folds de `respiratorio` (`MASE_pooled 0,8640` vs. `0,8718`, `ΔR² 0,2238` vs. `0,1899`, fase `5,50` vs. `6,40` sem., cobertura `80,5%`, `0` violações vs. `1.494` em `ridge_pooled`); `gbdt_agaci` permanece campeão global.
   - **`H5` (`bocpd_stacked_agaci`, rejeitado por margem mínima):** `ChangePointStackedAgaciForecaster` causal reduz `MASE_worst` em `clinico` para `0,9962` (`-2,34%`, `0` viol.), mas falha o gate pré-registrado `ΔR² >= 0,25` (`0,2384`); mantido como candidato opt-in.
@@ -15,9 +23,6 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
   - **`H7` (`CNES HB` + `capacity_median` com `AgACI`, rejeitado):** extração BigQuery `basedosdados.br_ms_cnes.habilitacao` (`330.676` linhas, `2010–2025`, zero `2026`) reduz `G3` em `-55,1%` (`max_ratio 8,48 → 3,81`, `viol>1,30 1.187 → 542`, `zero_cap 1,01% FAIL → 0,44% PASS`), porém degrada `MASE_pooled` e derruba `ΔR²` (`-41%` a `-97%`) em `uti_adulto`; `capacity_median` melhora `uti_adulto` mas piora `uti_total` (`+0,21%`). Mantidos `ADR-0009` e `ADR-0010`.
   - **`H8` (triângulo de diárias SIH em `2024`, rejeitado):** extração BigQuery mínima (`1.481` linhas, `2024–2025`, zero `2026`, dentro de `PREVISAO_MAX_BQ_MB = 2000 MB`) comprova atraso maior em UTI (`m_lag=0: 33,0%` vs. `47,2%` adm.) e obtém `WMAPE 2,66%` em Nov (`W45–W48`), mas a aceleração fiscal de dezembro (`W49–W52`) eleva o erro para `+30,07%` (`WMAPE 16,07%` UTI / `12,57%` PD em `W45–W52 >> 5%`). Confirma `ADR-0011` Opção A (`2025 <= sem. 44`).
   - **`H6` (Zenodo `16929471` + `NOAA GEFS` no `F03`, critério de parada):** `Dicionário de dados.pdf` do Zenodo cobre apenas 3 eventos (`set/2023`, `nov/2023`, `mai/2024`, sem série `2010–2022`) e `NOAA GEFS` possui quebra estrutural `v11 → v12` em `2020-09-23` (`reforecast` encerra em `2020`).
-
-### Planned
-- **Marco `M2` (Holdout `2026` lacrado):** avaliação final única e congelada no holdout prospectivo `2026` após fechamento das competências de `2025` (`G4 <= 10%`) e, na sequência, **Etapa 4 — V2 Brasil** (`Leave-UF-Out` / `Leave-Basin-Out`).
 
 ## [2.0.0] — 2026-11-30
 

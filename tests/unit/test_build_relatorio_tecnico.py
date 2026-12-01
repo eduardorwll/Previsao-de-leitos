@@ -122,8 +122,10 @@ def test_suppress_count_and_project_version() -> None:
     assert brt.suppress_count(5) == "5"
     assert brt.suppress_count(1200) == "1.200"
 
+    from previsao_leitos import __version__
+
     ver = brt.read_project_version(Path(__file__).resolve().parents[2])
-    assert ver == "2.0.0"
+    assert ver == __version__
 
 
 def _write_synthetic_workspace(root: Path) -> None:
