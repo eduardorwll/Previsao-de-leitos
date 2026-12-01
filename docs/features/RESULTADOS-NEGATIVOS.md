@@ -43,6 +43,14 @@ monotônicas.
 | **F52 — H7 (`CNES HB` + `capacity_median` c/ `AgACI`)** | Habilitações CNES (`330,7k` linhas) + `capacity_median` | `HB` reduz G3 (`8,48→3,81`, `zero 1,01%→0,44%`), mas derruba `ΔR²` em `-41%` a `-97%` e piora MASE; `capacity_median` piora `uti_total` (`+0,21%`) | ❌ | Portarias administrativas inserem degraus artificiais no denominador `y/cap`; mantidos `ADR-0009`/`ADR-0010` ([52](52-onda3-dados-h7-h8-h6.md)) |
 | **F52 — H8 (Triângulo de diárias SIH em `2024`)** | `ChainLadder` em pacientes-dia/UTI (`W45–W52`) | Melhor `week-of-month` CL: `WMAPE 16,07%` (UTI) e `12,57%` (PD) `>> 5%` (`2,66%` em Nov, mas `+30,07%` em Dez) | ❌ | Aceleração fiscal de faturamento em dezembro gera não-estacionariedade; confirma truncamento `2025 ≤ sem. 44` ([ADR-0011](../adr/0011-transicao-avaliacao-2025.md), [52](52-onda3-dados-h7-h8-h6.md)) |
 | **F52 — H6 (Zenodo IPH-UFRGS + `GEFS` no `F03`)** | Cotas MGB Zenodo `16929471` + `NOAA GEFS` | Critério de parada disparado na viabilidade temporal | ❌ | Zenodo `16929471` cobre só 3 cheias (`2023/2024`, sem série `2010–2022`); `GEFS` tem quebra `v11→v12` em `2020-09` (`reforecast` acaba em `2020`) e oráculo `F41` já teve ganho nulo ([52](52-onda3-dados-h7-h8-h6.md)) |
+| **F53 — Treino restrito ao `Tier 1` (`n=5`) e em `clinico`/`respiratorio`** | Ablação *pooling* estadual vs. subconjunto *ex-ante* | `clinico Tier 1`: `+2,89%` MASE; `respiratorio Tier 1`: cov. `79,4% < 80%`; `uti Tier 1`: `−0,47%` (`MASE 0,9764`) | ❌ | Restringir excessivamente destrói poder do *pooling* e não supera censura pela oferta nos polos terciários; `GERINT-POA` aberto sem série `2021–2024` (`STOP_CRITERION_TRIGGERED`) ([53](53-auditoria-estratificada-tiers.md)) |
+
+> **F53 — Treino restrito `Tier 1+2` em `uti_adulto` (`n = 13`, aceito como achado diagnóstico validado):**
+> excluir as 17 regiões de cadastro CNES frágil ou baixo volume (`Tier 3`/`Tier 0`) do treinamento em `uti_adulto`
+> **passou todos os critérios pré-registrados** (`MASE_pooled 0,9630 → 0,9405`, `−2,34% <= −2,0%`;
+> `ΔR² 0,0606 → 0,1340`, `+0,0733 >= +0,02`; cobertura `82,1% >= 80%`; `0` violações — `ACCEPT_RESTRICTED_TRAINING`).
+> O benchmark estadual completo (30 regiões) permanece a régua oficial (Camada 1), enquanto `Tier 1+2` é registrado
+> como achado diagnóstico de que ruído cadastral CNES no `Tier 3` contamina as árvores globais de UTI ([53](53-auditoria-estratificada-tiers.md)).
 
 > **F51 — H4 (`ridge_monotone_agaci`, aceito como desafiante especializado em `respiratorio`):**
 > `ConstrainedMonotonicRidgeForecaster` + `AgACI` venceu `gbdt_agaci` em **`5/6` folds** de `respiratorio`

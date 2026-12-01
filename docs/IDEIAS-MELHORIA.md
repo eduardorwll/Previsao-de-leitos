@@ -28,6 +28,8 @@
    Em contrapartida, **`H4` (`ridge_monotone_agaci`)** foi aceito como desafiante especializado em
    `respiratorio` (`5/6` folds, `ΔR² 0,2238`, `0` violações), enquanto `H5` (`bocpd_stacked_agaci`) falhou
    `ΔR² ≥ 0,25` em clínico por margem mínima (`0,2384`). *Wastewater* exige intervenção humana e fica adiado.
+5. **Auditoria Estratificada *Ex-Ante* por Prontidão de Dados (`F53`, Tiers 0–3):**
+   a estratificação causal *ex-ante* (`ano_epi <= y − 2`) revelou o **paradoxo dos polos terciários**: no `Tier 2` (interior estável sem lacunas CNES), `uti_adulto` já atinge **`ΔR² = 0,2240`** (`>= 0,20`, `MASE_macro = 0,8965`), enquanto no `Tier 1` (polos HU como POA/Sul) a censura pela oferta produz `MASE_pooled = 1,0063` e `ΔR² = 0,0212`. Na ablação pré-registrada, excluir regiões `Tier 3`/`Tier 0` do treino em `uti_adulto` (`Tier 1+2`, `n = 13`) **passou todos os critérios** (`MASE_pooled 0,9630 → 0,9405`, `−2,34%`; `ΔR² 0,0606 → 0,1340`, `+0,0733`; cov. `82,1%`; `0` viol.), enquanto restringir apenas ao `Tier 1` (`n = 5`) ou a `clinico`/`respiratorio` falha a régua. A sondagem em memória de `GERINT-POA` (`dadosabertos.poa.br`) confirmou apenas snapshot rolante (`0` registros em `2021–2024`, `219` em `2025`, `14.559` `>=2026` lacrados) → `STOP_CRITERION_TRIGGERED` (requer pedido LAI/convênio SMS-POA para série histórica semanal `2019–2024` sem PII).
 
 ---
 

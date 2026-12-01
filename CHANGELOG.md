@@ -4,6 +4,14 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
 
 ## [Unreleased]
 
+### Added
+- **Feature `F53` — Auditoria Estratificada *Ex-Ante* por Prontidão de Dados (Tiers 0–3) e Diagnóstico de Heterogeneidade Regional ([docs/features/53-auditoria-estratificada-tiers.md](docs/features/53-auditoria-estratificada-tiers.md), [SPEC-f53](spec/SPEC-f53-stratified-tier-audit.md)):**
+  - Módulo `src/previsao_leitos/audit/tier_analysis.py` + testes unitários e *prove-it* (`tests/unit/test_tier_analysis.py`, `C-09`, bloqueio de `2026` e supressão LGPD `n < 5`).
+  - **Descoberta estratificada (`gbdt_agaci`, 6 folds `2019–2024`):** no `Tier 2` (interior estável sem lacunas CNES), `uti_adulto` já atinge `ΔR² = 0,2240` (`>= 0,20`, `MASE_macro = 0,8965`), enquanto no `Tier 1` (polos terciários HU) ocorre o paradoxo da saturação (`MASE_pooled = 1,0063`, `ΔR² = 0,0212`).
+  - **Ablação pré-registrada Treino Global vs. Restrito:** excluir regiões `Tier 3`/`Tier 0` em `uti_adulto` (`Tier 1+2`, `n = 13`) **passou todos os critérios** (`MASE_pooled 0,9630 → 0,9405`, `−2,34%`; `ΔR² 0,0606 → 0,1340`, `+0,0733`; cobertura `82,1%`; `0` violações — `ACCEPT_RESTRICTED_TRAINING`), enquanto restringir apenas ao `Tier 1` (`n = 5`) ou aos alvos `clinico`/`respiratorio` falha a régua (`KEEP_GLOBAL_POOLING`, piorando `clinico` em `+2,89%` e cobertura `respiratorio` para `79,4%`).
+  - **Camada 3 (`GERINT-POA`):** inspeção em memória de `gerint_solicitacoes.zip` (`703 KB`, `Last-Modified 2026-11-27`, zero gravação em disco, zero leitura de `>=2026`) confirmou apenas snapshot rolante (`0` registros em `2021–2024`, `219` em `2025` sendo `14` `UTIADULTO`, `14.559` `>=2026` lacrados) → `STOP_CRITERION_TRIGGERED`.
+  - **Relatório PDF dedicado F53 (`6` páginas, `4` figuras 300 DPI):** [docs/RELEASES/f53-auditoria-tiers/Relatorio_F53_Auditoria_Estratificada_Tiers.pdf](docs/RELEASES/f53-auditoria-tiers/Relatorio_F53_Auditoria_Estratificada_Tiers.pdf) gerado por `scripts/run_f53_tier_audit.py`.
+
 ### Planned
 - **Marco `M2` (Holdout `2026` lacrado):** avaliação final única e congelada no holdout prospectivo `2026` após fechamento das competências de `2025` (`G4 <= 10%`) e, na sequência, **Etapa 4 — V2 Brasil** (`Leave-UF-Out` / `Leave-Basin-Out`).
 

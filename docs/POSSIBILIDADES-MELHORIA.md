@@ -28,6 +28,7 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 | A13 | Previsão de chuva 1–2 semanas (GEFS/ECMWF/MERGE) | Oráculo perfeito sem ganho (`F41`); `GEFS` quebra `v11→v12` em `2020-09` | Nulo | Alto | Quebra de regime | **Encerrado (F41 + F52 `H6`)** |
 | A14 | S2iD/FIDE (decretos, danos, desabrigados) | Deslocamento e dano à rede | Médio | Médio | CSV trava | Pendente |
 | A15 | Fluxos de referência interestadual (W_ref expandido) | Transbordamento V2 | Médio | Alto | Só V2 | Planejado |
+| A24 | Fila regulada histórica GERINT-POA (`2019–2024`) | `F53` comprovou que `dadosabertos.poa.br` publica só snapshot rolante (`0` reg. `2021–2024`, `219` em `2025`); necessário para quebrar censura pela oferta no `Tier 1` | **Alto (UTI polos HU)** | Baixo (LAI/convênio) | Acesso institucional | **Parada aberta (`F53`); requer LAI/SMS-POA** |
 
 ## B. Modelagem
 
