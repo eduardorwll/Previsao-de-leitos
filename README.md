@@ -75,7 +75,7 @@ uma limitação de causa epidêmica conhecida e registrada em
 [pontos pendentes](docs/runbooks/acesso-bases-pendentes.md).
 
 Relatórios completos com tabelas por região, calibração, catraca e contrafactuais:
-[Relatório Técnico v2.1.0 (PDF, 25 páginas, Ondas 1–3)](docs/RELEASES/v2.1.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_1_0.pdf) ·
+[Relatório Técnico v2.1.0 (PDF, 19 páginas, 12 figuras, Ondas 1–3)](docs/RELEASES/v2.1.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_1_0.pdf) ·
 [Dossiê Master v1.4.0 (PDF)](docs/RELEASES/v1.4.0-dossie/relatorio_execucao_completo.pdf) ·
 [Benchmark](docs/benchmark/README.md) ·
 [Padrão de relatório PDF](docs/guides/padrao-relatorio-tecnico-pdf.md) ·
@@ -230,7 +230,7 @@ entradas e versões de ambiente.
 | :--- | :--- |
 | **[Mapa de Progresso](docs/PROGRESSO.md)** | Etapas, features (`F00–F50`) e status com marcação de progresso |
 | **[Release v2.1.0](docs/RELEASES/v2.1.0.md)** | Notas da release: consolidação V1 RS (Ondas 1–3, `F48–F52`, `H4` aceito em respiratório) |
-| **[Relatório Técnico v2.1.0 (PDF)](docs/RELEASES/v2.1.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_1_0.pdf)** | 25 páginas desde o zero, 11 figuras 300 DPI, 6-fold vs. 7-fold, Ondas 2–3 (`F51–F52`) e contrafactuais `BSTS`/`SimPy` |
+| **[Relatório Técnico v2.1.0 (PDF)](docs/RELEASES/v2.1.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_1_0.pdf)** | 19 páginas reescritas do zero, 12 figuras 300 DPI (`fig01`–`fig12`), 6-fold vs. 7-fold, Ondas 2–3 (`F51–F52`) e contrafactuais `BSTS`/`SimPy` |
 | **[Release v2.0.0](docs/RELEASES/v2.0.0.md)** | Notas da release: `v20_clean_baseline`, `ADR-0012` e saneamento Onda 1 |
 | **[Release v1.4.0](docs/RELEASES/v1.4.0.md)** | Notas da release: régua de backtest, diagnóstico de fase e infraestrutura ENSO |
 | **[Dossiê Master v1.4.0 (PDF)](docs/RELEASES/v1.4.0-dossie/relatorio_execucao_completo.pdf)** | Marco M1: 6 capítulos, scorecard de higiene, contrafactuais `SimPy` e pontos pendentes |

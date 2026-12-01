@@ -8,8 +8,8 @@ Consolidação técnico-científica completa **desde o zero** da versão **V1 (R
 - **Resultados *ex-ante*, contrafactuais e Ondas 2–3 (Cap. 4):** trajetórias 2024 + `BSTS` + `SimPy`, ranking estadual, SRAG vintage, avaliação `2025 <= 44`, **Seção 4.7 (Onda 2 `F51` + `Fig. 10`)** e **Seção 4.8 (Onda 3 `F52` + `Fig. 11`)**.
 - **Arquitetura, 12 ADRs, stack e agenda pós-V1 (Caps. 5–6):** trilha completa de 22 experimentos rejeitados ([RESULTADOS-NEGATIVOS.md](../../features/RESULTADOS-NEGATIVOS.md)) e preparação para `M2` (`2026`) e `V2 Brasil`.
 
-- **PDF:** `Relatorio_Tecnico_Previsao_de_Leitos_v2_1_0.pdf` (25 páginas, rodapé contínuo)
-- **Figuras:** 11 gráficos 300 DPI, paleta Okabe-Ito (`figures/`)
+- **PDF:** `Relatorio_Tecnico_Previsao_de_Leitos_v2_1_0.pdf` (19 páginas, reescrito do zero, rodapé contínuo)
+- **Figuras:** 12 gráficos 300 DPI redesenhados do zero, paleta Okabe-Ito (`figures/fig01`–`fig12`)
 - **Gerador:** `scripts/build_relatorio_tecnico.py` (100% dinâmico, validado por `validate_generated_html`)
 
 > **Not for patient care or live clinical use.** Pesquisa aberta e avaliação metodológica.

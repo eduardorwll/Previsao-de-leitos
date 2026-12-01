@@ -9,10 +9,10 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
 
 ## [2.1.0] — 2026-12-01
 
-Consolidação completa das **Ondas 2 (`F51`) e 3 (`F52`)** e emissão do **Relatório Técnico-Científico `v2.1.0`** (25 páginas, 11 figuras 300 DPI) abordando o projeto integralmente desde o zero. Notas em [docs/RELEASES/v2.1.0.md](docs/RELEASES/v2.1.0.md).
+Consolidação completa das **Ondas 2 (`F51`) e 3 (`F52`)** e emissão do **Relatório Técnico-Científico `v2.1.0`** (19 páginas, 12 figuras 300 DPI) reescrito integralmente do zero. Notas em [docs/RELEASES/v2.1.0.md](docs/RELEASES/v2.1.0.md).
 
 ### Added
-- **Relatório Técnico `v2.1.0` ([docs/RELEASES/v2.1.0-relatorio-tecnico/](docs/RELEASES/v2.1.0-relatorio-tecnico/)):** gerador `scripts/build_relatorio_tecnico.py` expandido com carregadores dinâmicos para Onda 2 (`Fig. 10`, Seção 4.7) e Onda 3 (`Fig. 11`, Seção 4.8), cartões dos novos modelos (`ridge_monotone_agaci`, `bocpd_stacked_agaci`, `OnsetSurgeDetector`), enciclopédia ampliada e trilha consolidada de 22 experimentos rejeitados.
+- **Relatório Técnico `v2.1.0` ([docs/RELEASES/v2.1.0-relatorio-tecnico/](docs/RELEASES/v2.1.0-relatorio-tecnico/)):** gerador `scripts/build_relatorio_tecnico.py` reescrito do zero (texto, CSS e 12 figuras `fig01`–`fig12`), integrando baseline `v20_clean_baseline`, Onda 2 (`Fig. 10`, Seção 4.7), Onda 3 (`Fig. 11`, Seção 4.8), mapa síntese `H1–H8` (`Fig. 12`), cartões dos novos modelos e trilha consolidada de 22 experimentos rejeitados.
 - **Onda 2 — Experimentos Pré-Registrados `H4`, `H5`, `H2` e `H3` (`F51`, [docs/features/51-onda2-experimentos-h4-h5-h2-h3.md](docs/features/51-onda2-experimentos-h4-h5-h2-h3.md)):**
   - **`H4` (`ridge_monotone_agaci`, aceito como desafiante especializado em `respiratorio`):** `ConstrainedMonotonicRidgeForecaster` (`demand/wave2_models.py`, restrição exata `>= 0` em features hidrológicas via `L-BFGS-B` com `bounds` + `AgACI`) vence `gbdt_agaci` em `5/6` folds de `respiratorio` (`MASE_pooled 0,8640` vs. `0,8718`, `ΔR² 0,2238` vs. `0,1899`, fase `5,50` vs. `6,40` sem., cobertura `80,5%`, `0` violações vs. `1.494` em `ridge_pooled`); `gbdt_agaci` permanece campeão global.
   - **`H5` (`bocpd_stacked_agaci`, rejeitado por margem mínima):** `ChangePointStackedAgaciForecaster` causal reduz `MASE_worst` em `clinico` para `0,9962` (`-2,34%`, `0` viol.), mas falha o gate pré-registrado `ΔR² >= 0,25` (`0,2384`); mantido como candidato opt-in.
