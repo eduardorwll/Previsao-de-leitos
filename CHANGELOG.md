@@ -5,6 +5,12 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
 ## [Unreleased]
 
 ### Added
+- **Feature `F55` — Foco nas 3 Super-Regiões Críticas: Sul, Norte e Metropolitana ([docs/features/55-foco-sul-norte-metropolitana.md](docs/features/55-foco-sul-norte-metropolitana.md), [SPEC-f55](spec/SPEC-f55-sul-norte-metro-focus.md)):**
+  - Módulo `src/previsao_leitos/audit/focus_macroregions.py` + testes *Prove-It* `C-09` (`tests/unit/test_focus_macroregions.py`), executor `scripts/run_f55_sul_norte_metro.py` e gerador de PDF `scripts/build_relatorio_f55.py`.
+  - **Exp. 2b (Consolidação Espacial Conservativa na Norte, `R18+R19+R20 → R17`):** melhora o `MASE_pooled` da Norte em **`6` de `6` anos (`2019–2024`)**, até `−2,42%` em 2024 (`ΔR² 0,104 → 0,149`), preservando 100% da massa de leitos (`0` violações).
+  - **Exp. 3 (Calibração Conformal Causal por Macrorregião):** eleva cobertura P10–P90 na **Metropolitana (`76,5% → 80,9%`, fator `1,139×`)** e **Sul (`78,4% → 82,7%`, fator `1,064×`)**, mantendo Norte em `86,4%` (`1,000×`) com `0` violações.
+  - **Exp. 1 e Exp. 4:** `M1` Global Cirúrgico (`n = 23`) supera `M0` em `2024` e `2025 <= 44` (`−2,41%` MASE), enquanto `M2` Corredor restrito (`n = 10`) degrada em `2025 <= 44` (`+2,56%`); Efeito Espelho documenta que `R17` (`ΔR² 0,408`), `R10` (`0,270`) e `R21` (`0,190`) lideram em Clínico.
+  - **Relatório PDF Editorial F55 (`9` páginas, `8` figuras 300 DPI Okabe-Ito):** [docs/RELEASES/f55-sul-norte-metropolitana/Relatorio_F55_Sul_Norte_Metropolitana_RS.pdf](docs/RELEASES/f55-sul-norte-metropolitana/Relatorio_F55_Sul_Norte_Metropolitana_RS.pdf).
 - **Feature `F54` — Higienização Estrutural por Super-Região (7 Macrorregiões RS) e Análise *Leave-Region-Out* ([docs/features/54-higienizacao-superregioes.md](docs/features/54-higienizacao-superregioes.md), [SPEC-f54](spec/SPEC-f54-macroregion-hygiene-sensitivity.md)):**
   - Módulo `src/previsao_leitos/audit/macroregion_hygiene.py` + testes *Prove-It* `C-09` (`tests/unit/test_macroregion_hygiene.py`), executor `scripts/run_f54_macroregion_hygiene.py` e gerador de PDF `scripts/build_relatorio_f54.py`.
   - **Avaliação Antes vs. Depois por Macrorregião (UTI adulto, `2019–2024`):** Metropolitana cai `−10,15%` (`0,9787 → 0,8794`, `ΔR² 0,1401 → 0,2536`) e Sul cai `−7,90%` (`0,9881 → 0,9100`); no *Leave-Region-Out*, `R21 Sul` (`−7,90%`) e `R10 Capital/POA` (`−2,27%` na Metropolitana / `−0,77%` no RS) concentram a influência negativa em UTI, enquanto `R03 Fronteira Oeste` (`−3,16%`) e `R23 Caxias` (`−3,08%`) lideram em Clínico.

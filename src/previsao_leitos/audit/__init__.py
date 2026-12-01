@@ -36,6 +36,14 @@ from previsao_leitos.audit.enso_what_if import (
     run_dual_counterfactual_rebuttal_2024,
     run_enso_what_if_oracle,
 )
+from previsao_leitos.audit.focus_macroregions import (
+    FOCUS_MACROREGIONS,
+    SurgicalHygieneCriteria,
+    build_mirror_effect_table,
+    calibrate_focus_intervals_conformal,
+    classify_surgical_hygiene,
+    consolidate_north_microregions,
+)
 from previsao_leitos.audit.hygiene_runner import (
     HOLDOUT_YEAR,
     champion_feature_columns,
@@ -101,6 +109,7 @@ from previsao_leitos.audit.tier_analysis import (
 
 __all__ = [
     "DEFAULT_ENSO_SCENARIOS",
+    "FOCUS_MACROREGIONS",
     "HOLDOUT_YEAR",
     "RS_MACROREGION_MAP",
     "TIER_LABELS",
@@ -125,6 +134,7 @@ __all__ = [
     "PromotionDecision",
     "RatchetCriteria",
     "RatchetEvaluation",
+    "SurgicalHygieneCriteria",
     "TierCriteria",
     "VerificationReportArtifacts",
     "analyze_regional_error_drivers",
@@ -132,7 +142,9 @@ __all__ = [
     "block_bootstrap_ci",
     "brier_skill_score",
     "build_attrition_table",
+    "build_mirror_effect_table",
     "build_verification_report",
+    "calibrate_focus_intervals_conformal",
     "champion_feature_columns",
     "check_g1_collinearity_vif",
     "check_g2_join_loss",
@@ -144,12 +156,14 @@ __all__ = [
     "check_g8_degenerate_surge_labels",
     "classify_hygiene_flags",
     "classify_regions_ex_ante",
+    "classify_surgical_hygiene",
     "compile_execution_dossier",
     "compile_hygiene_scorecard",
     "compute_external_inflow_share",
     "compute_leave_region_out_influence",
     "compute_surge_flags",
     "compute_xcorr_lag",
+    "consolidate_north_microregions",
     "decision_curve_net_benefit",
     "decompose_intermunicipal_and_landfill_effect",
     "empirical_coverage",
