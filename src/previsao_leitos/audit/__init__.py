@@ -51,6 +51,15 @@ from previsao_leitos.audit.hypothesis_ledger import (
     RatchetCriteria,
     RatchetEvaluation,
 )
+from previsao_leitos.audit.macroregion_hygiene import (
+    RS_MACROREGION_MAP,
+    HygieneCriteria,
+    HygieneScenario,
+    classify_hygiene_flags,
+    compute_leave_region_out_influence,
+    resolve_macroregion,
+    summarize_macroregion_before_after,
+)
 from previsao_leitos.audit.metrics import (
     BootstrapCI,
     basin_cluster_bootstrap_ci,
@@ -93,6 +102,7 @@ from previsao_leitos.audit.tier_analysis import (
 __all__ = [
     "DEFAULT_ENSO_SCENARIOS",
     "HOLDOUT_YEAR",
+    "RS_MACROREGION_MAP",
     "TIER_LABELS",
     "BootstrapCI",
     "ChampionChallengerRatchet",
@@ -102,7 +112,9 @@ __all__ = [
     "DossierArtifacts",
     "DualRebuttalSummary",
     "EnsoScenarioSpec",
+    "HygieneCriteria",
     "HygieneGateResult",
+    "HygieneScenario",
     "HygieneStatus",
     "HypothesisEntry",
     "HypothesisLedger",
@@ -130,10 +142,12 @@ __all__ = [
     "check_g6_spatial_grid_collision",
     "check_g7_sutva_donor_purity",
     "check_g8_degenerate_surge_labels",
+    "classify_hygiene_flags",
     "classify_regions_ex_ante",
     "compile_execution_dossier",
     "compile_hygiene_scorecard",
     "compute_external_inflow_share",
+    "compute_leave_region_out_influence",
     "compute_surge_flags",
     "compute_xcorr_lag",
     "decision_curve_net_benefit",
@@ -154,8 +168,10 @@ __all__ = [
     "plot_c6_hygiene_scorecard",
     "plot_c7_ablation_delta",
     "recursive_dynamic_do_intervention",
+    "resolve_macroregion",
     "run_dual_counterfactual_rebuttal_2024",
     "run_enso_what_if_oracle",
     "run_panel_hygiene",
+    "summarize_macroregion_before_after",
     "suppress_small_cell_lgpd",
 ]
