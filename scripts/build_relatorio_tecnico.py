@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Gera o Relatório Técnico-Científico v1.6.0 em PDF (padrão oficial do projeto).
+"""Gera o Relatório Técnico-Científico em PDF (padrão oficial do projeto).
 
-Fonte de verdade: artefatos de execuções reais em `reports/` e `data/`.
-Saída: HTML editorial -> Chromium headless -> PDF com rodapé numerado.
+Fonte de verdade: artefatos de execuções reais em ``reports/`` e ``data/``.
+Saída: HTML5/CSS3 editorial -> Chromium headless -> PDF com rodapé numerado.
 
 Uso:
     uv run --no-sync --with pypdf --with reportlab python \
@@ -13,14 +13,19 @@ Uso:
 
 from __future__ import annotations
 
+import argparse
 import base64
 import html
 import io
 import json
+import re
 import subprocess
 import sys
+import tomllib
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import matplotlib
 
@@ -30,11 +35,6 @@ import numpy as np
 import polars as pl
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs/RELEASES/v1.9.1-relatorio-tecnico"
-HTML_OUT = ROOT / "reports/relatorios"
-FIG = OUT / "figures"
-VERSION = "v1.9.1"
-TODAY = date(2026, 11, 28).isoformat()
 
 PALETTE = {
     "blue": "#0072B2",
@@ -47,69 +47,472 @@ PALETTE = {
     "gray": "#666666",
 }
 CHAMPION = "gbdt_agaci"
-TARGET_LABEL = {"uti_adulto": "UTI adulto", "clinico": "Clínico", "respiratorio": "Respiratório"}
+TARGETS_ORDER: tuple[str, ...] = ("uti_adulto", "uti_total", "clinico", "respiratorio")
+TARGET_LABEL: dict[str, str] = {
+    "uti_adulto": "UTI adulto",
+    "uti_total": "UTI total",
+    "clinico": "Clínico",
+    "respiratorio": "Respiratório",
+}
+LGPD_BANNER_TEXT = (
+    "supressão n &lt; 5 nas saídas publicadas e agregados SRAG; sem microdados individuais em disco."
+)
 
 
 # --------------------------------------------------------------------------- #
-# Dados
+# Guardas de versão, caminhos e integridade temporal
 # --------------------------------------------------------------------------- #
-def _git_sha() -> str:
+def read_project_version(root: Path = ROOT) -> str:
+    """Lê a versão canônica diretamente de ``pyproject.toml``."""
+    pyproject = root / "pyproject.toml"
+    if not pyproject.exists():
+        return "2.0.0"
+    parsed = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    project = parsed.get("project", {})
+    return str(project.get("version", "2.0.0"))
+
+
+def assert_no_2026_path(path: Path) -> None:
+    """Bloqueia qualquer tentativa de leitura de arquivos ligados ao holdout 2026."""
+    if "2026" in path.name or any(part == "2026" for part in path.parts):
+        raise ValueError(f"Acesso proibido a artefato de 2026 (holdout lacrado): {path}")
+
+
+def assert_no_2026_frame(df: pl.DataFrame, *, context: str) -> None:
+    """Garante ausência de linhas com ``ano_epi``/``eval_year``/``target_year`` >= 2026."""
+    for col in ("ano_epi", "eval_year", "target_year"):
+        if col in df.columns and df.filter(pl.col(col) >= 2026).height > 0:
+            raise ValueError(f"Vazamento de holdout 2026 detectado em {context} (coluna {col}).")
+
+
+def filter_provisional_panel(df: pl.DataFrame, *, max_2025_week: int = 44) -> pl.DataFrame:
+    """Garante ano < 2026 e trunca 2025 em ``semana_epi <= max_2025_week`` (ADR-0011)."""
+    assert_no_2026_frame(df, context="painel")
+    if "ano_epi" in df.columns and "semana_epi" in df.columns:
+        return df.filter(
+            (pl.col("ano_epi") < 2026)
+            & ((pl.col("ano_epi") < 2025) | (pl.col("semana_epi") <= max_2025_week))
+        )
+    return df
+
+
+def _git_sha(root: Path = ROOT) -> str:
     try:
         return subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.strip()
     except Exception:
         return "n/d"
 
 
-def load_summary() -> dict[tuple[str, str], dict]:
-    df = pl.read_csv(ROOT / "reports/runs/v17_champion/backtest_summary.csv")
-    out: dict[tuple[str, str], dict] = {}
-    for row in df.iter_rows(named=True):
-        out[(row["target"], row["candidate"])] = row
+# --------------------------------------------------------------------------- #
+# Carregamento dinâmico de artefatos
+# --------------------------------------------------------------------------- #
+def load_summary(run_dir: Path) -> dict[tuple[str, str], dict[str, Any]]:
+    df = pl.read_csv(run_dir / "backtest_summary.csv")
+    return {(str(row["target"]), str(row["candidate"])): row for row in df.iter_rows(named=True)}
+
+
+def load_folds(run_dir: Path) -> pl.DataFrame:
+    df = pl.read_csv(run_dir / "backtest_folds.csv")
+    assert_no_2026_frame(df, context="backtest_folds.csv")
+    return df
+
+
+def load_per_year(run_dir: Path) -> pl.DataFrame:
+    df = pl.read_csv(run_dir / "backtest_per_year.csv")
+    assert_no_2026_frame(df, context="backtest_per_year.csv")
+    return df
+
+
+def summarize_folds_subset(
+    folds: pl.DataFrame,
+    *,
+    max_eval_year: int | None = None,
+    exact_eval_year: int | None = None,
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Agrega métricas por ``(target, candidate)`` a partir de ``backtest_folds.csv``."""
+    sub = folds
+    if max_eval_year is not None:
+        sub = sub.filter(pl.col("eval_year") <= max_eval_year)
+    if exact_eval_year is not None:
+        sub = sub.filter(pl.col("eval_year") == exact_eval_year)
+
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    if sub.is_empty():
+        return out
+
+    agg = sub.group_by(["target", "candidate"]).agg(
+        [
+            pl.col("mase_macro").median().alias("mase_median"),
+            pl.col("mase_pooled").median().alias("mase_pooled"),
+            pl.col("mase_macro").max().alias("mase_worst"),
+            pl.col("coverage_p10_p90").median().alias("coverage_median"),
+            pl.col("delta_r2").median().alias("delta_r2_median"),
+            pl.col("sign_hit").median().alias("sign_hit_median"),
+            pl.col("peak_abs_weeks").median().alias("peak_abs_median"),
+            pl.col("xcorr_lag").median().alias("xcorr_lag"),
+            pl.col("event_mae").median().alias("event_mae"),
+            pl.col("monotonic_violations").sum().alias("monotonic_violations"),
+            pl.len().alias("n_folds"),
+        ]
+    )
+    for row in agg.iter_rows(named=True):
+        out[(str(row["target"]), str(row["candidate"]))] = row
     return out
 
 
-def load_folds() -> pl.DataFrame:
-    return pl.read_csv(ROOT / "reports/runs/v17_champion/backtest_folds.csv").filter(
-        pl.col("candidate").is_in([CHAMPION, "persistencia"])
-    )
+def load_run_manifest(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / "run_manifest.json"
+    if not path.exists():
+        return {}
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
 
 
-def load_2025() -> dict[str, dict]:
-    df = pl.read_csv(ROOT / "reports/runs/f46_final/backtest_summary.csv")
-    return {row["target"]: row for row in df.filter(pl.col("candidate") == CHAMPION).iter_rows(named=True)}
+def load_hygiene(path: Path) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
 
 
-def load_hygiene() -> dict:
-    return json.loads((ROOT / "reports/hygiene/rs_v3_2024.json").read_text())
+def load_oof_reports(root: Path = ROOT) -> dict[str, dict[str, Any]]:
+    reports: dict[str, dict[str, Any]] = {}
+    for key, rel in (
+        ("f03_2024", "data/processed/rs_f03_hydro_oof_v3.report.json"),
+        ("f03_2025", "data/processed/rs_f03_hydro_oof_v3_2025.report.json"),
+        ("srag_vintage", "data/processed/srag_non_uti_region_week_vintage.manifest.json"),
+    ):
+        p = root / rel
+        if p.exists():
+            reports[key] = json.loads(p.read_text(encoding="utf-8"))
+    return reports
 
 
-def inventory() -> list[dict]:
-    items = []
-    for path in sorted((ROOT / "data/raw").glob("*.parquet")):
+def load_verification_metrics(audit_dir: Path) -> dict[str, str]:
+    """Lê logs reais de verificação mecânica em ``reports/audit/`` sem valores hardcoded."""
+    metrics: dict[str, str] = {
+        "ruff_status": "n/d",
+        "mypy_status": "n/d",
+        "mypy_files": "n/d",
+        "pytest_passed": "n/d",
+        "pytest_deselected": "0",
+        "coverage_pct": "n/d",
+        "constraints_status": "n/d",
+        "constraints_files": "n/d",
+        "pip_audit_status": "n/d",
+    }
+
+    ruff_log = audit_dir / "ruff.log"
+    if ruff_log.exists():
+        txt = ruff_log.read_text(encoding="utf-8", errors="ignore")
+        metrics["ruff_status"] = "0 erros" if "All checks passed" in txt else "verificar log"
+
+    mypy_log = audit_dir / "mypy.log"
+    if mypy_log.exists():
+        txt = mypy_log.read_text(encoding="utf-8", errors="ignore")
+        m_ok = re.search(r"Success:\s+no issues found in\s+(\d+)\s+source files?", txt)
+        if m_ok:
+            metrics["mypy_status"] = "0 erros"
+            metrics["mypy_files"] = m_ok.group(1)
+        else:
+            metrics["mypy_status"] = "verificar log"
+
+    pytest_log = audit_dir / "pytest.log"
+    if pytest_log.exists():
+        txt = pytest_log.read_text(encoding="utf-8", errors="ignore")
+        m_pass = re.search(r"(\d+)\s+passed", txt)
+        if m_pass:
+            metrics["pytest_passed"] = m_pass.group(1)
+        m_des = re.search(r"(\d+)\s+deselected", txt)
+        if m_des:
+            metrics["pytest_deselected"] = m_des.group(1)
+        m_cov = re.search(r"Total coverage:\s*([0-9]+(?:\.[0-9]+)?)%", txt)
+        if not m_cov:
+            m_cov = re.search(r"TOTAL\s+\d+\s+\d+\s+(?:\d+\s+\d+\s+)?([0-9]+(?:\.[0-9]+)?)%", txt)
+        if m_cov:
+            metrics["coverage_pct"] = m_cov.group(1)
+
+    constraints_log = audit_dir / "constraints.log"
+    if constraints_log.exists():
+        txt = constraints_log.read_text(encoding="utf-8", errors="ignore")
+        m_con = re.search(r"aprovado em\s+(\d+)\s+arquivo", txt)
+        if m_con:
+            metrics["constraints_status"] = "conforme"
+            metrics["constraints_files"] = m_con.group(1)
+        elif "[OK]" in txt:
+            metrics["constraints_status"] = "conforme"
+
+    pip_log = audit_dir / "pip_audit.log"
+    if pip_log.exists():
+        txt = pip_log.read_text(encoding="utf-8", errors="ignore")
+        metrics["pip_audit_status"] = (
+            "0 CVEs conhecidos" if "No known vulnerabilities found" in txt else "verificar log"
+        )
+
+    return metrics
+
+
+def _parquet_footer_has_2026(path: Path) -> tuple[bool, int, int, int]:
+    """Lê apenas metadados do rodapé Parquet (sem carregar linhas em memória)."""
+    import pyarrow.parquet as pq
+
+    meta = pq.read_metadata(path)
+    n_rows = int(meta.num_rows)
+    n_cols = int(meta.num_columns)
+    year_cols = {"ano_epi", "ano", "ano_cmpt", "ano_cmpt_max", "eval_year", "target_year"}
+    nulls_total = 0
+    has_2026 = False
+    for rg_idx in range(meta.num_row_groups):
+        rg = meta.row_group(rg_idx)
+        for col_idx in range(rg.num_columns):
+            col = rg.column(col_idx)
+            stats = col.statistics
+            if stats is None:
+                continue
+            if stats.has_null_count:
+                nulls_total += int(stats.null_count)
+            col_name = col.path_in_schema.split(".")[0]
+            if col_name in year_cols and stats.has_min_max and stats.max is not None:
+                try:
+                    if int(stats.max) >= 2026:
+                        has_2026 = True
+                except (TypeError, ValueError):
+                    pass
+    return has_2026, n_rows, n_cols, nulls_total
+
+
+def inventory(root: Path = ROOT) -> list[dict[str, Any]]:
+    """Inventaria parquets em ``data/raw/**`` e ``data/processed/`` via metadados (zero leitura 2026)."""
+    items: list[dict[str, Any]] = []
+    candidates: list[Path] = []
+    for base in (root / "data/processed", root / "data/raw"):
+        if base.exists():
+            candidates.extend(sorted(base.rglob("*.parquet")))
+
+    for path in candidates:
+        if "2026" in path.name or any(part == "2026" for part in path.parts):
+            continue
         try:
-            df = pl.read_parquet(path)
+            has_2026, n_rows, n_cols, nulls_total = _parquet_footer_has_2026(path)
+            if has_2026:
+                continue
+            rel = str(path.relative_to(root))
+            lgpd_note = (
+                "Agregado LGPD (n < 5)"
+                if "srag_" in path.name
+                else "Agregado regional/estático (zero PII)"
+            )
             items.append(
                 {
-                    "name": path.name,
-                    "rows": df.height,
-                    "cols": df.width,
+                    "name": rel,
+                    "rows": n_rows,
+                    "cols": n_cols,
+                    "nulls": nulls_total,
                     "mb": path.stat().st_size / 1024 / 1024,
+                    "lgpd": lgpd_note,
                 }
             )
         except Exception:  # noqa: S112
             continue
-    return sorted(items, key=lambda x: -x["mb"])
+    return sorted(items, key=lambda x: -float(x["mb"]))
 
 
-def adr_rows() -> list[tuple[str, str]]:
-    rows = []
-    for path in sorted((ROOT / "docs/adr").glob("*.md")):
-        first = path.read_text().splitlines()[0].lstrip("# ").strip()
+def adr_rows(root: Path = ROOT) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    for path in sorted((root / "docs/adr").glob("*.md")):
+        first = path.read_text(encoding="utf-8").splitlines()[0].lstrip("# ").strip()
         code, _, title = first.partition(":")
         rows.append((code.strip(), title.strip()))
     return rows
+
+
+def load_predictions_2024(run_dir: Path) -> pl.DataFrame:
+    df = pl.read_parquet(run_dir / "predictions.parquet")
+    assert_no_2026_frame(df, context="predictions.parquet")
+    p = df.filter(
+        (pl.col("target") == "uti_adulto")
+        & (pl.col("target_year") == 2024)
+        & (pl.col("model") == CHAMPION)
+    )
+    return p.unique(subset=["entity", "target_year", "target_week"], keep="first").sort(
+        "target_week"
+    )
+
+
+def anchor_entities(preds: pl.DataFrame) -> list[str]:
+    """Duas regiões-âncora por volume observado (sem nomes hardcoded)."""
+    return (
+        preds.group_by("entity")
+        .agg(pl.col("observed").sum().alias("total"))
+        .sort("total", descending=True)
+        .head(2)["entity"]
+        .to_list()
+    )
+
+
+def compute_capacity_contradictions(panel_2025: pl.DataFrame) -> list[dict[str, Any]]:
+    """Calcula semanas-região com ocupação UTI > 130% por ano (2020-2024 + 2025<=44)."""
+    clean = filter_provisional_panel(panel_2025, max_2025_week=44)
+    out: list[dict[str, Any]] = []
+    for yr in (2020, 2021, 2022, 2023, 2024, 2025):
+        sub = clean.filter(pl.col("ano_epi") == yr)
+        if sub.is_empty():
+            continue
+        sus_over = sub.filter(
+            (pl.col("cnes_uti_sus_leitos") > 0)
+            & ((pl.col("uti_adulto_diarias") / 7.0) > 1.30 * pl.col("cnes_uti_sus_leitos"))
+        ).height
+        exist_over = sub.filter(
+            (pl.col("cnes_uti_exist_leitos") > 0)
+            & ((pl.col("uti_adulto_diarias") / 7.0) > 1.30 * pl.col("cnes_uti_exist_leitos"))
+        ).height
+        out.append(
+            {
+                "year": yr,
+                "label": f"{yr}* (≤44)" if yr == 2025 else str(yr),
+                "sus_over": sus_over,
+                "exist_over": exist_over,
+            }
+        )
+    return out
+
+
+def compute_pandemic_stats(panel_2024: pl.DataFrame) -> dict[str, float]:
+    """Calcula multiplicadores estaduais de choque pandêmico 2020/2021 vs 2019."""
+    clean = filter_provisional_panel(panel_2024)
+    sums = {
+        int(r["ano_epi"]): float(r["tot"])
+        for r in clean.filter(pl.col("ano_epi").is_in([2019, 2020, 2021]))
+        .group_by("ano_epi")
+        .agg(pl.col("uti_adulto_diarias").sum().alias("tot"))
+        .iter_rows(named=True)
+    }
+    base = sums.get(2019, 1.0) or 1.0
+    reg_2019 = clean.filter(pl.col("ano_epi") == 2019).group_by("nome_regiao_saude").agg(
+        pl.col("uti_adulto_diarias").sum().alias("y19")
+    )
+    reg_2021 = clean.filter(pl.col("ano_epi") == 2021).group_by("nome_regiao_saude").agg(
+        pl.col("uti_adulto_diarias").sum().alias("y21")
+    )
+    joined = reg_2019.join(reg_2021, on="nome_regiao_saude").filter(pl.col("y19") > 0)
+    med_2021 = (
+        float((joined["y21"] / joined["y19"]).median()) if not joined.is_empty() else 0.0
+    )
+    return {
+        "ratio_2020": sums.get(2020, 0.0) / base,
+        "ratio_2021": sums.get(2021, 0.0) / base,
+        "median_region_2021": med_2021,
+    }
+
+
+def compute_counterfactuals_2024(
+    panel_2024: pl.DataFrame,
+    preds_2024: pl.DataFrame,
+    anchors: Sequence[str],
+    *,
+    seed: int = 42,
+) -> tuple[pl.DataFrame, list[dict[str, Any]]]:
+    """Executa BSTS pré-choque e SimPy determinístico para as 2 regiões-âncora."""
+    from previsao_leitos.audit.bsts_counterfactual import PreShockBstsCounterfactual
+    from previsao_leitos.readiness.simulator import (
+        HospitalReadinessConfig,
+        simulate_counterfactual_readiness,
+    )
+
+    clean = filter_provisional_panel(panel_2024)
+    bsts = PreShockBstsCounterfactual(shock_year=2024, shock_start_week=18, control_cols=())
+    bsts.fit(
+        clean,
+        entity_col="nome_regiao_saude",
+        target_col="uti_adulto_diarias",
+        year_col="ano_epi",
+        week_col="semana_epi",
+    )
+    ev24 = clean.filter(pl.col("ano_epi") == 2024).rename(
+        {"ano_epi": "target_ano_epi", "semana_epi": "target_semana_epi"}
+    )
+    cf = bsts.predict_counterfactual(
+        ev24,
+        entity_col="nome_regiao_saude",
+        year_col="target_ano_epi",
+        week_col="target_semana_epi",
+        target_col="uti_adulto_diarias",
+    )
+
+    sim_rows: list[dict[str, Any]] = []
+    icu_los = 6.46
+    for idx, ent in enumerate(anchors):
+        sub_cf = cf.filter(
+            (pl.col("nome_regiao_saude") == ent) & (pl.col("target_semana_epi").is_between(18, 28))
+        )
+        excess_beds = (
+            float(sub_cf["excess_obs"].mean() or 0.0) / 7.0 if not sub_cf.is_empty() else 0.0
+        )
+
+        p_ent = clean.filter(
+            (pl.col("nome_regiao_saude") == ent)
+            & (pl.col("ano_epi") == 2024)
+            & (pl.col("semana_epi").is_between(10, 35))
+        ).sort("semana_epi")
+        pr_ent = preds_2024.filter(
+            (pl.col("entity") == ent) & (pl.col("target_week").is_between(10, 35))
+        ).sort("target_week")
+        joined = p_ent.join(pr_ent, left_on="semana_epi", right_on="target_week", how="inner")
+        if joined.is_empty():
+            continue
+
+        base_beds = max(10, round(float(joined["cnes_uti_sus_leitos"].median() or 50.0)))
+        surge_beds = 90 if base_beds >= 400 else max(10, round(base_beds * 0.2))
+        polder_loss = 0.15 if idx == 0 else 0.0
+        sched = pl.DataFrame(
+            {
+                "chegadas_semanais": (joined["observed"] / icu_los).to_list(),
+                "previsao_p90_semanal": (joined["pred_p90"] / icu_los).to_list(),
+                "em_cheia_hidro": (joined["prob_enchente_f03_oof"] >= 0.5)
+                .cast(pl.Int64)
+                .to_list(),
+            }
+        )
+        cfg = HospitalReadinessConfig(
+            region_label=ent,
+            base_beds=base_beds,
+            surge_beds=surge_beds,
+            los_days=icu_los,
+            elective_share=0.22,
+            surge_lead_time_days=3,
+            polder_hospital_loss_frac=polder_loss,
+        )
+        sim = simulate_counterfactual_readiness(sched, cfg, seed=seed)
+        sim_rows.append(
+            {
+                "entity": ent,
+                "base_beds": base_beds,
+                "surge_beds": surge_beds,
+                "polder_loss_pct": round(polder_loss * 100),
+                "bsts_excess_beds_day": excess_beds,
+                "h0_peak_queue": sim.reactive_h0.peak_queue_patients,
+                "h0_overload_days": sim.reactive_h0.overload_days_gt95,
+                "h2_peak_queue": sim.proactive_h2.peak_queue_patients,
+                "h2_overload_days": sim.proactive_h2.overload_days_gt95,
+                "queue_reduction_pct": sim.queue_peak_reduction_pct,
+                "overload_days_saved": sim.overload_days_saved,
+            }
+        )
+    return cf, sim_rows
+
+
+def suppress_count(val: float | int | None) -> str:
+    """Formata contagens publicadas com supressão LGPD n < 5 (ADR-0005 Opção B)."""
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return "0"
+    v = round(float(val))
+    if 0 < v < 5:
+        return "&lt;5 (sup.)"
+    return f"{v:,}".replace(",", ".")
 
 
 # --------------------------------------------------------------------------- #
@@ -133,94 +536,142 @@ def _style() -> None:
     )
 
 
-def save(fig, name: str) -> str:
-    path = FIG / name
+def save_fig(fig: Any, fig_dir: Path, name: str) -> str:
+    path = fig_dir / name
     fig.savefig(path, dpi=300, facecolor="white")
     plt.close(fig)
     return base64.b64encode(path.read_bytes()).decode()
 
 
-def fig_mase(summary) -> str:
-    targets = ["uti_adulto", "clinico", "respiratorio"]
-    champ = [summary[(t, CHAMPION)]["mase_median"] for t in targets]
-    pers = [summary[(t, "persistencia")]["mase_median"] for t in targets]
+def fig_mase(summary: dict[tuple[str, str], dict[str, Any]], fig_dir: Path) -> str:
+    targets = [t for t in TARGETS_ORDER if (t, CHAMPION) in summary]
+    med = [float(summary[(t, CHAMPION)]["mase_median"]) for t in targets]
+    pooled = [float(summary[(t, CHAMPION)]["mase_pooled"]) for t in targets]
+    pers = [float(summary[(t, "persistencia")]["mase_median"]) for t in targets]
     x = np.arange(len(targets))
-    fig, ax = plt.subplots(figsize=(6.4, 3.0))
-    ax.bar(x - 0.18, champ, 0.36, label="Campeão (gbdt_agaci)", color=PALETTE["blue"])
-    ax.bar(x + 0.18, pers, 0.36, label="Persistência", color=PALETTE["gray"], alpha=0.7)
+    fig, ax = plt.subplots(figsize=(6.8, 3.1))
+    ax.bar(x - 0.24, med, 0.24, label="Campeão (MASE mediano)", color=PALETTE["blue"])
+    ax.bar(x, pooled, 0.24, label="Campeão (MASE pooled)", color=PALETTE["sky"])
+    ax.bar(x + 0.24, pers, 0.24, label="Persistência", color=PALETTE["gray"], alpha=0.7)
     ax.axhline(1.0, color=PALETTE["red"], ls="--", lw=1, label="Empate ingênuo (MASE = 1)")
-    for i, v in enumerate(champ):
-        ax.text(i - 0.18, v + 0.01, f"{v:.3f}", ha="center", fontsize=8)
+    for i, (m, p) in enumerate(zip(med, pooled, strict=False)):
+        ax.text(i - 0.24, m + 0.008, f"{m:.3f}", ha="center", fontsize=6.8)
+        ax.text(i, p + 0.008, f"{p:.3f}", ha="center", fontsize=6.8)
     ax.set_xticks(x, [TARGET_LABEL[t] for t in targets])
-    ax.set_ylabel("MASE (mediana das 6 folds)")
+    ax.set_ylabel("MASE (7 folds: 2019–2025 ≤44)")
     ax.set_ylim(0.80, 1.06)
-    ax.legend(fontsize=7, loc="lower right")
-    ax.set_title("Fig. 1 — MASE do campeão vs. persistência (2019–2024)")
-    return save(fig, "fig1_mase.png")
+    ax.legend(fontsize=7, ncol=2, loc="lower right")
+    ax.set_title("Fig. 1 — MASE mediano e pooled do campeão vs. persistência (7 folds)")
+    return save_fig(fig, fig_dir, "fig1_mase.png")
 
 
-def fig_coverage(summary) -> str:
-    targets = ["uti_adulto", "clinico", "respiratorio"]
-    cov = [summary[(t, CHAMPION)]["coverage_median"] * 100 for t in targets]
+def fig_coverage(summary: dict[tuple[str, str], dict[str, Any]], fig_dir: Path) -> str:
+    targets = [t for t in TARGETS_ORDER if (t, CHAMPION) in summary]
+    cov_agaci = [float(summary[(t, CHAMPION)]["coverage_median"]) * 100 for t in targets]
+    cov_conf = [
+        float(summary.get((t, "gbdt_conformal"), summary[(t, CHAMPION)])["coverage_median"]) * 100
+        for t in targets
+    ]
     x = np.arange(len(targets))
-    fig, ax = plt.subplots(figsize=(6.4, 3.0))
-    bars = ax.bar(x, cov, 0.5, color=[PALETTE["blue"], PALETTE["green"], PALETTE["orange"]])
+    fig, ax = plt.subplots(figsize=(6.8, 3.0))
+    b1 = ax.bar(x - 0.18, cov_agaci, 0.36, label="gbdt_agaci (Campeão)", color=PALETTE["green"])
+    b2 = ax.bar(x + 0.18, cov_conf, 0.36, label="gbdt_conformal (Challenger)", color=PALETTE["orange"])
     ax.axhline(80, color=PALETTE["red"], ls="--", lw=1, label="Nominal P10–P90 (80%)")
-    for b, v in zip(bars, cov, strict=False):
-        ax.text(b.get_x() + b.get_width() / 2, v + 0.8, f"{v:.1f}%", ha="center", fontsize=8)
+    for b, v in zip(b1, cov_agaci, strict=False):
+        ax.text(b.get_x() + b.get_width() / 2, v + 0.8, f"{v:.1f}%", ha="center", fontsize=7.2)
+    for b, v in zip(b2, cov_conf, strict=False):
+        ax.text(b.get_x() + b.get_width() / 2, v + 0.8, f"{v:.1f}%", ha="center", fontsize=7.2)
     ax.set_xticks(x, [TARGET_LABEL[t] for t in targets])
     ax.set_ylabel("Cobertura empírica (%)")
     ax.set_ylim(0, 100)
     ax.legend(fontsize=7, loc="lower right")
-    ax.set_title("Fig. 2 — Cobertura empírica P10–P90 vs. alvo nominal")
-    return save(fig, "fig2_coverage.png")
+    ax.set_title("Fig. 2 — Cobertura empírica P10–P90: AgACI vs. Conformal estático (7 folds)")
+    return save_fig(fig, fig_dir, "fig2_coverage.png")
 
 
-def fig_folds(folds: pl.DataFrame) -> str:
-    fig, ax = plt.subplots(figsize=(6.4, 3.2))
-    colors = {"uti_adulto": PALETTE["blue"], "clinico": PALETTE["green"], "respiratorio": PALETTE["orange"]}
-    for target in ["uti_adulto", "clinico", "respiratorio"]:
-        d = folds.filter((pl.col("candidate") == CHAMPION) & (pl.col("target") == target)).sort("eval_year")
-        ax.plot(d["eval_year"], d["mase_pooled"], marker="o", lw=1.6, color=colors[target], label=TARGET_LABEL[target])
+def fig_folds(folds: pl.DataFrame, fig_dir: Path) -> str:
+    fig, ax = plt.subplots(figsize=(6.8, 3.2))
+    colors = {
+        "uti_adulto": PALETTE["blue"],
+        "uti_total": PALETTE["purple"],
+        "clinico": PALETTE["green"],
+        "respiratorio": PALETTE["orange"],
+    }
+    years = sorted(folds["eval_year"].unique().to_list())
+    for target in TARGETS_ORDER:
+        d = folds.filter((pl.col("candidate") == CHAMPION) & (pl.col("target") == target)).sort(
+            "eval_year"
+        )
+        if d.is_empty():
+            continue
+        ax.plot(
+            d["eval_year"],
+            d["mase_pooled"],
+            marker="o",
+            lw=1.6,
+            color=colors[target],
+            label=TARGET_LABEL[target],
+        )
     ax.axhline(1.0, color=PALETTE["red"], ls="--", lw=1, label="Empate ingênuo")
-    ax.set_xticks(sorted(folds["eval_year"].unique().to_list()))
-    ax.set_ylabel("MASE por fold")
-    ax.legend(fontsize=7, ncol=4, loc="upper center")
-    ax.set_title("Fig. 3 — Estabilidade do campeão fold a fold")
-    return save(fig, "fig3_folds.png")
+    if 2025 in years:
+        ax.axvspan(2024.6, 2025.4, color=PALETTE["sky"], alpha=0.14, label="2025 provisório (≤44)")
+    ax.set_xticks(years, [f"{y}*" if y == 2025 else str(y) for y in years])
+    ax.set_ylabel("MASE pooled por fold")
+    ax.legend(fontsize=6.8, ncol=3, loc="upper right")
+    ax.set_title("Fig. 3 — Estabilidade do campeão fold a fold (2019–2025 ≤44)")
+    return save_fig(fig, fig_dir, "fig3_folds.png")
 
 
-def _predictions() -> pl.DataFrame:
-    p = pl.read_parquet(ROOT / "reports/runs/rs_v1_3_benchmark_2024/predictions.parquet")
-    p = p.filter(
-        (pl.col("target") == "uti_adulto")
-        & (pl.col("target_year") == 2024)
-        & (pl.col("model") == CHAMPION)
+def fig_per_year_heatmap(per_year: pl.DataFrame, fig_dir: Path) -> str:
+    """F47: mapa de calor diagnóstico ano a ano (2019-2025) por alvo e modelo."""
+    models = ["stacked_delta_agaci", "gbdt_agaci", "ridge_pooled", "persistencia"]
+    model_labels = ["stacked_agaci", "gbdt_agaci", "ridge_pooled", "persistência"]
+    targets = ["uti_adulto", "clinico", "respiratorio"]
+    years = sorted(per_year["eval_year"].unique().to_list())
+
+    fig, axes = plt.subplots(1, len(targets), figsize=(9.4, 3.1), sharey=True)
+    for ax, tgt in zip(axes, targets, strict=False):
+        mat = np.full((len(models), len(years)), np.nan)
+        sub = per_year.filter(pl.col("target") == tgt)
+        for i, m in enumerate(models):
+            for j, yr in enumerate(years):
+                hit = sub.filter((pl.col("candidate") == m) & (pl.col("eval_year") == yr))
+                if not hit.is_empty():
+                    mat[i, j] = float(hit["mase_pooled"][0])
+        im = ax.imshow(mat, cmap="RdYlBu_r", vmin=0.80, vmax=1.15, aspect="auto")
+        for i in range(len(models)):
+            for j in range(len(years)):
+                val = mat[i, j]
+                if np.isfinite(val):
+                    txt_color = "white" if val > 1.07 or val < 0.85 else "#111111"
+                    ax.text(j, i, f"{val:.2f}", ha="center", va="center", fontsize=6.4, color=txt_color)
+        ax.set_xticks(range(len(years)), [f"{str(y)[2:]}*" if y == 2025 else str(y)[2:] for y in years])
+        ax.set_title(TARGET_LABEL[tgt], fontsize=9)
+    axes[0].set_yticks(range(len(models)), model_labels, fontsize=7.5)
+    fig.colorbar(im, ax=axes.ravel().tolist(), shrink=0.85, label="MASE pooled")
+    fig.suptitle(
+        "Fig. 4 — Diagnóstico F47 ano a ano (2019–2025* ≤44): heterogeneidade de regime",
+        fontsize=10,
+        y=1.04,
     )
-    return p.unique(subset=["entity", "target_year", "target_week"], keep="first").sort("target_week")
+    return save_fig(fig, fig_dir, "fig4_per_year_heatmap.png")
 
 
-def anchor_entities(preds: pl.DataFrame) -> list[str]:
-    """Duas regiões-âncora por volume observado (sem nomes hardcoded)."""
-    return (
-        preds.group_by("entity")
-        .agg(pl.col("observed").sum().alias("total"))
-        .sort("total", descending=True)
-        .head(2)["entity"]
-        .to_list()
-    )
-
-
-def fig_trajectory(preds: pl.DataFrame, panel: pl.DataFrame) -> str:
+def fig_trajectory(
+    preds: pl.DataFrame,
+    panel: pl.DataFrame,
+    cf_df: pl.DataFrame,
+    fig_dir: Path,
+) -> str:
     entities = anchor_entities(preds)
     cap = (
         panel.filter(pl.col("ano_epi") == 2024)
         .group_by(["nome_regiao_saude", "semana_epi"])
         .agg(pl.col("cnes_uti_sus_leitos").max().alias("cap"))
     )
-    fig, axes = plt.subplots(2, 1, figsize=(7.0, 5.2), sharex=True)
+    fig, axes = plt.subplots(2, 1, figsize=(7.0, 5.4), sharex=True)
     for ax, ent in zip(axes, entities, strict=False):
-        d = preds.filter(pl.col("entity") == ent)
+        d = preds.filter(pl.col("entity") == ent).sort("target_week")
         if d.is_empty():
             ax.text(0.5, 0.5, "sem dados", ha="center", transform=ax.transAxes)
             continue
@@ -230,107 +681,155 @@ def fig_trajectory(preds: pl.DataFrame, panel: pl.DataFrame) -> str:
         p10 = d["pred_p10"].to_numpy() / 7.0
         p90 = d["pred_p90"].to_numpy() / 7.0
         c = cap.filter(pl.col("nome_regiao_saude") == ent).sort("semana_epi")
+        cf_ent = cf_df.filter(pl.col("nome_regiao_saude") == ent).sort("target_semana_epi")
+
         ax.fill_between(w, p10, p90, color=PALETTE["sky"], alpha=0.35, label="Banda P10–P90")
         ax.plot(w, p50, color=PALETTE["blue"], lw=1.6, label="Previsto P50 (ex-ante, h=2)")
         ax.plot(w, obs, color=PALETTE["black"], lw=1.3, label="Observado (SIH)")
+        if not cf_ent.is_empty():
+            ax.plot(
+                cf_ent["target_semana_epi"].to_numpy(),
+                cf_ent["y_cf_no_flood"].to_numpy() / 7.0,
+                color=PALETTE["green"],
+                ls="-.",
+                lw=1.2,
+                label="Contrafactual BSTS (sem enchente)",
+            )
         if not c.is_empty():
-            ax.plot(c["semana_epi"], c["cap"], color=PALETTE["red"], ls="--", lw=1.1, label="Capacidade SUS CNES")
+            ax.plot(
+                c["semana_epi"],
+                c["cap"],
+                color=PALETTE["red"],
+                ls="--",
+                lw=1.1,
+                label="Capacidade SUS CNES",
+            )
         ax.set_title(ent, fontsize=9)
         ax.set_ylabel("Leitos ocupados/dia")
-        ax.legend(fontsize=6.5, ncol=4, loc="upper left")
+        ax.legend(fontsize=6.2, ncol=3, loc="upper left")
     axes[-1].set_xlabel("Semana epidemiológica (2024)")
-    fig.suptitle("Fig. 4 — Previsto ex-ante vs. observado em 2024 (UTI adulto)", fontsize=10)
+    fig.suptitle(
+        "Fig. 5 — Previsto ex-ante vs. observado vs. contrafactual BSTS em 2024 (UTI adulto)",
+        fontsize=10,
+    )
     fig.tight_layout()
-    return save(fig, "fig4_trajectory.png")
+    return save_fig(fig, fig_dir, "fig5_trajectory.png")
 
 
-def fig_capacity() -> str:
-    years = [2020, 2021, 2022, 2023, 2024]
-    s0 = [310, 728, 51, 1, 71]
-    s1 = [81, 296, 5, 0, 15]
-    x = np.arange(len(years))
-    fig, ax = plt.subplots(figsize=(6.4, 3.0))
+def fig_capacity(cap_rows: list[dict[str, Any]], fig_dir: Path) -> str:
+    labels = [r["label"] for r in cap_rows]
+    s0 = [r["sus_over"] for r in cap_rows]
+    s1 = [r["exist_over"] for r in cap_rows]
+    x = np.arange(len(labels))
+    fig, ax = plt.subplots(figsize=(6.6, 3.0))
     ax.bar(x - 0.19, s0, 0.38, label="Capacidade SUS (atual)", color=PALETTE["red"])
     ax.bar(x + 0.19, s1, 0.38, label="Todos os leitos existentes", color=PALETTE["blue"])
     for i, (a, b) in enumerate(zip(s0, s1, strict=False)):
         ax.text(i - 0.19, a + 8, str(a), ha="center", fontsize=7)
         ax.text(i + 0.19, b + 8, str(b), ha="center", fontsize=7)
-    ax.set_xticks(x, years)
+    ax.set_xticks(x, labels)
     ax.set_ylabel("Semanas-região com ocupação > 130%")
     ax.legend(fontsize=7)
-    ax.set_title("Fig. 5 — Contradições físicas por ano e base de capacidade")
-    return save(fig, "fig5_capacity.png")
+    ax.set_title("Fig. 6 — Contradições físicas por ano e base de capacidade (2020–2025* ≤44)")
+    return save_fig(fig, fig_dir, "fig6_capacity.png")
 
 
-def fig_hygiene(hyg: dict) -> str:
-    gates = {g["gate_id"]: g for g in hyg["scorecard"]["gates"]}
+def fig_hygiene(hyg24: dict[str, Any], hyg25: dict[str, Any], fig_dir: Path) -> str:
+    g24 = {g["gate_id"]: g for g in hyg24["scorecard"]["gates"]}
+    g25 = {g["gate_id"]: g for g in hyg25["scorecard"]["gates"]}
     specs = [
-        ("G1", gates["G1"]["observed_value"], gates["G1"]["threshold"], "VIF máx."),
-        ("G3", gates["G3"]["observed_value"], gates["G3"]["threshold"], "Razão ocupação"),
-        ("G4", gates["G4"]["observed_value"], gates["G4"]["threshold"], "Queda de cauda (%)"),
+        ("G1 (2025)", float(g25["G1"]["observed_value"]), float(g25["G1"]["threshold"]), "VIF máx."),
+        ("G3 (2025)", float(g25["G3"]["observed_value"]), float(g25["G3"]["threshold"]), "Razão ocupação"),
+        ("G4 (2024)", float(g24["G4"]["observed_value"]), float(g24["G4"]["threshold"]), "Queda cauda 2024 (%)"),
+        ("G4 (2025)", float(g25["G4"]["observed_value"]), float(g25["G4"]["threshold"]), "Queda cauda 2025 (%)"),
     ]
     labels, ratios, colors, notes = [], [], [], []
     for gid, obs, thr, label in specs:
         labels.append(f"{gid} — {label}")
-        ratios.append(obs / thr if thr else 0)
+        ratios.append(obs / thr if thr else 0.0)
         colors.append(PALETTE["red"] if obs > thr else PALETTE["green"])
         notes.append(f"{obs:.2f} / {thr:.2f}")
-    fig, ax = plt.subplots(figsize=(6.4, 2.8))
+    fig, ax = plt.subplots(figsize=(6.6, 3.0))
     y = np.arange(len(labels))
-    ax.barh(y, ratios, color=colors, height=0.5)
-    ax.axvline(1.0, color=PALETTE["black"], ls="--", lw=1, label="Limite do gate")
+    ax.barh(y, ratios, color=colors, height=0.52)
+    ax.axvline(1.0, color=PALETTE["black"], ls="--", lw=1, label="Limite FAIL do gate")
     for i, (r, n) in enumerate(zip(ratios, notes, strict=False)):
-        ax.text(r + 0.05, i, n, va="center", fontsize=8)
+        ax.text(r + 0.06, i, n, va="center", fontsize=7.6)
     ax.set_yticks(y, labels)
     ax.invert_yaxis()
     ax.set_xlabel("Valor observado / limite")
     ax.legend(fontsize=7, loc="lower right")
-    ax.set_title("Fig. 6 — Scorecard de higiene: quão longe do limite")
-    return save(fig, "fig6_hygiene.png")
+    ax.set_title("Fig. 7 — Scorecard de higiene (2024 vs. 2025): distância ao limite")
+    return save_fig(fig, fig_dir, "fig7_hygiene.png")
 
 
-def fig_phase(summary) -> str:
-    targets = ["uti_adulto", "clinico", "respiratorio"]
-    champ = [summary[(t, CHAMPION)]["peak_abs_median"] for t in targets]
-    pers = [summary[(t, "persistencia")]["peak_abs_median"] for t in targets]
+def fig_phase(summary: dict[tuple[str, str], dict[str, Any]], fig_dir: Path) -> str:
+    targets = [t for t in TARGETS_ORDER if (t, CHAMPION) in summary]
+    champ = [float(summary[(t, CHAMPION)]["peak_abs_median"]) for t in targets]
+    pers = [float(summary[(t, "persistencia")]["peak_abs_median"]) for t in targets]
+    xcorr = [float(summary[(t, CHAMPION)].get("xcorr_lag", 2.0)) for t in targets]
     x = np.arange(len(targets))
-    fig, ax = plt.subplots(figsize=(6.4, 2.9))
-    ax.bar(x - 0.18, champ, 0.36, label="Campeão", color=PALETTE["orange"])
-    ax.bar(x + 0.18, pers, 0.36, label="Persistência", color=PALETTE["gray"], alpha=0.7)
-    for i, v in enumerate(champ):
-        ax.text(i - 0.18, v + 0.1, f"{v:.1f}", ha="center", fontsize=8)
+    fig, ax = plt.subplots(figsize=(6.8, 3.0))
+    ax.bar(x - 0.24, champ, 0.24, label="Campeão (erro pico)", color=PALETTE["orange"])
+    ax.bar(x, pers, 0.24, label="Persistência (erro pico)", color=PALETTE["gray"], alpha=0.7)
+    ax.bar(x + 0.24, xcorr, 0.24, label="Campeão (xcorr_lag)", color=PALETTE["sky"])
+    for i, (v, xl) in enumerate(zip(champ, xcorr, strict=False)):
+        ax.text(i - 0.24, v + 0.12, f"{v:.1f}", ha="center", fontsize=7.2)
+        ax.text(i + 0.24, xl + 0.12, f"{xl:.1f}", ha="center", fontsize=7.2)
     ax.set_xticks(x, [TARGET_LABEL[t] for t in targets])
-    ax.set_ylabel("Erro absoluto de fase (semanas)")
-    ax.legend(fontsize=7)
-    ax.set_title("Fig. 7 — Erro de fase do pico: o gargalo real")
-    return save(fig, "fig7_phase.png")
+    ax.set_ylabel("Defasagem / erro de fase (semanas)")
+    ax.legend(fontsize=7, ncol=3, loc="upper right")
+    ax.set_title("Fig. 8 — Erro de fase do pico e defasagem cruzada (xcorr_lag)")
+    return save_fig(fig, fig_dir, "fig8_phase.png")
 
 
-def fig_delta_skill(summary) -> str:
-    targets = ["uti_adulto", "clinico", "respiratorio"]
-    xs = [summary[(t, CHAMPION)]["mase_median"] for t in targets]
-    ys = [summary[(t, CHAMPION)]["delta_r2_median"] for t in targets]
-    colors = [PALETTE["red"], PALETTE["green"], PALETTE["blue"]]
-    fig, ax = plt.subplots(figsize=(6.4, 3.2))
+def fig_delta_skill(summary: dict[tuple[str, str], dict[str, Any]], fig_dir: Path) -> str:
+    targets = [t for t in TARGETS_ORDER if (t, CHAMPION) in summary]
+    xs = [float(summary[(t, CHAMPION)]["mase_median"]) for t in targets]
+    ys = [float(summary[(t, CHAMPION)]["delta_r2_median"]) for t in targets]
+    colors = [PALETTE["red"], PALETTE["purple"], PALETTE["green"], PALETTE["blue"]][: len(targets)]
+    fig, ax = plt.subplots(figsize=(6.6, 3.2))
     ax.axhline(0.20, color=PALETTE["red"], ls="--", lw=1, label="Piso de previsão (ΔR² = 0,20)")
     ax.axvline(1.0, color=PALETTE["gray"], ls=":", lw=1, label="Empate com persistência (MASE = 1)")
-    for x, y, c, t in zip(xs, ys, colors, targets, strict=False):
-        ax.scatter(x, y, s=90, color=c, zorder=3)
-        ax.annotate(TARGET_LABEL[t], (x, y), textcoords="offset points", xytext=(8, 6), fontsize=8)
-    ax.set_xlim(min(xs) - 0.03, 1.01)
-    ax.set_ylim(0.0, max(ys) + 0.06)
-    ax.set_xlabel("MASE (menor = melhor)")
+    for x_v, y_v, c, t in zip(xs, ys, colors, targets, strict=False):
+        ax.scatter(x_v, y_v, s=90, color=c, zorder=3)
+        ax.annotate(
+            TARGET_LABEL[t],
+            (x_v, y_v),
+            textcoords="offset points",
+            xytext=(7, 5),
+            fontsize=8,
+        )
+    ax.set_xlim(min(xs) - 0.03, 1.02)
+    ax.set_ylim(0.0, max(max(ys), 0.21) + 0.05)
+    ax.set_xlabel("MASE mediano (menor = melhor)")
     ax.set_ylabel("ΔR² da mudança (maior = melhor)")
     ax.legend(fontsize=7, loc="lower left")
-    ax.set_title("Fig. 8 — Nível vs. mudança: onde há previsão de verdade")
-    return save(fig, "fig8_delta_skill.png")
+    ax.set_title("Fig. 9 — Nível vs. mudança: fronteira entre nowcast e previsão")
+    return save_fig(fig, fig_dir, "fig9_delta_skill.png")
 
 
 # --------------------------------------------------------------------------- #
-# HTML
+# HTML + Validação
 # --------------------------------------------------------------------------- #
 def b64img(data: str, alt: str) -> str:
     return f'<img src="data:image/png;base64,{data}" alt="{html.escape(alt)}">'
+
+
+def _latex_inline_to_html(match: re.Match[str]) -> str:
+    expr = match.group(1)
+    expr = re.sub(r"\\text\{([^}]+)\}", r"\1", expr)
+    expr = re.sub(r"_\{([^}]+)\}", r"<sub>\1</sub>", expr)
+    expr = re.sub(r"\^\{([^}]+)\}", r"<sup>\1</sup>", expr)
+    expr = expr.replace(r"\ge", "≥").replace(r"\le", "≤").replace(r"\Delta", "Δ")
+    return expr
+
+
+def md_inline_to_html(text: str) -> str:
+    """Escapa HTML e converte crases Markdown e LaTeX inline em HTML semântico."""
+    escaped = html.escape(text)
+    converted = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+    return re.sub(r"\$([^$\n]+)\$", _latex_inline_to_html, converted)
 
 
 def table(headers: list[str], rows: list[list[str]], cls: str = "") -> str:
@@ -355,40 +854,67 @@ def card(title: str, body: str) -> str:
     return f'<div class="model-card"><h4>{title}</h4>{body}</div>'
 
 
-def build_html(data: dict) -> str:
-    s = data["summary"]
-    s25 = data["summary_2025"]
-    hyg = data["hygiene"]
-    gates = {g["gate_id"]: g for g in hyg["scorecard"]["gates"]}
+def validate_generated_html(html_text: str) -> None:
+    """Garante zero Markdown/LaTeX cru e presença das fronteiras canônicas (Doc1)."""
+    forbidden_patterns: list[tuple[str, str]] = [
+        (r"`", "backtick Markdown cru encontrado no HTML"),
+        (r"\*\*", "negrito Markdown '**' encontrado no HTML"),
+        (r"\|\s*---+\s*\|", "tabela Markdown '| --- |' encontrada no HTML"),
+        (r"\$[^$\n]+\$", "delimitador LaTeX '$...$' encontrado no HTML"),
+        (r"2025\+", "referência desatualizada a holdout '2025+'"),
+        (r"holdout de 2025 nunca é lido", "contradição de holdout 2025 no texto"),
+        (r"por <i>pinball loss</i>", "descrição incorreta do QuantileGBDTForecaster"),
+        (r"Solicitada", "status obsoleto 'Solicitada' no catálogo de fontes"),
+        (r"verificar log", "status de verificação não resolvido ('verificar log') no HTML"),
+        (r"&amp;(?:lt|gt);", "duplo escape HTML ('&amp;lt;' / '&amp;gt;') encontrado no HTML"),
+        (r"\bn/d\s+(?:passando|passed|testes)\b", "contagem de testes ausente ('n/d') no HTML"),
+    ]
+    for pat, msg in forbidden_patterns:
+        if re.search(pat, html_text):
+            raise ValueError(f"HTML inválido: {msg} (padrão={pat!r})")
 
-    mase = {t: s[(t, CHAMPION)]["mase_median"] for t in TARGET_LABEL}
-    cov = {t: s[(t, CHAMPION)]["coverage_median"] for t in TARGET_LABEL}
-    phase = {t: s[(t, CHAMPION)]["peak_abs_median"] for t in TARGET_LABEL}
-    delta_r2 = {t: s[(t, CHAMPION)]["delta_r2_median"] for t in TARGET_LABEL}
-    sign_hit = {t: s[(t, CHAMPION)]["sign_hit_median"] for t in TARGET_LABEL}
-    worst = {t: s[(t, CHAMPION)]["mase_worst"] for t in TARGET_LABEL}
-
-    anchor = anchor_entities(data["preds"])[0]
-    tr = data["preds"].filter(
-        (pl.col("entity") == anchor) & (pl.col("target_week").is_between(15, 24))
+    required_substrings = (
+        "Not for patient care or live clinical use",
+        LGPD_BANNER_TEXT,
     )
+    for req in required_substrings:
+        if req not in html_text:
+            raise ValueError(f"HTML inválido: cláusula obrigatória ausente ({req!r})")
+
+
+def _build_flood_window_rows(
+    preds: pl.DataFrame,
+    panel: pl.DataFrame,
+    cf_df: pl.DataFrame,
+    entity: str,
+) -> list[list[str]]:
+    tr = preds.filter((pl.col("entity") == entity) & (pl.col("target_week").is_between(15, 24)))
     rain = (
-        data["panel"]
-        .filter((pl.col("nome_regiao_saude") == anchor) & (pl.col("ano_epi") == 2024))
+        panel.filter((pl.col("nome_regiao_saude") == entity) & (pl.col("ano_epi") == 2024))
         .select(["semana_epi", "chuva_montante_multihop"])
     )
-    tr = tr.join(rain, left_on="target_week", right_on="semana_epi", how="left").sort("target_week")
-    week_rows = []
-    for row in tr.iter_rows(named=True):
-        obs = row["observed"] / 7.0
-        p50 = row["pred_p50"] / 7.0
-        p90 = row["pred_p90"] / 7.0
-        err = 100 * (p50 - obs) / obs if obs else 0.0
-        inside = row["pred_p10"] <= row["observed"] <= row["pred_p90"]
-        week_rows.append(
+    cf_sub = (
+        cf_df.filter((pl.col("nome_regiao_saude") == entity) & (pl.col("target_semana_epi").is_between(15, 24)))
+        .select(["target_semana_epi", "y_cf_no_flood"])
+    )
+    joined = (
+        tr.join(rain, left_on="target_week", right_on="semana_epi", how="left")
+        .join(cf_sub, left_on="target_week", right_on="target_semana_epi", how="left")
+        .sort("target_week")
+    )
+    rows: list[list[str]] = []
+    for row in joined.iter_rows(named=True):
+        obs = float(row["observed"]) / 7.0
+        p50 = float(row["pred_p50"]) / 7.0
+        p90 = float(row["pred_p90"]) / 7.0
+        cf_val = float(row["y_cf_no_flood"]) / 7.0 if row.get("y_cf_no_flood") is not None else 0.0
+        err = 100.0 * (p50 - obs) / obs if obs else 0.0
+        inside = float(row["pred_p10"]) <= float(row["observed"]) <= float(row["pred_p90"])
+        rows.append(
             [
                 str(row["target_week"]),
-                pt(row["chuva_montante_multihop"] or 0, 1),
+                pt(float(row["chuva_montante_multihop"] or 0.0), 1),
+                pt(cf_val, 1),
                 pt(p50, 1),
                 pt(p90, 1),
                 pt(obs, 1),
@@ -396,127 +922,365 @@ def build_html(data: dict) -> str:
                 "sim" if inside else "não",
             ]
         )
+    return rows
+
+
+def build_html(data: dict[str, Any]) -> str:
+    version = str(data["version"])
+    today = str(data["today"])
+    sha = str(data["sha"])
+    run_id = str(data["run_id"])
+    verif: dict[str, str] = data["verification"]
+    manifest: dict[str, Any] = data["manifest"]
+
+    s7 = data["summary"]
+    s6 = data["summary_6fold"]
+    s25 = data["summary_2025"]
+    hyg24 = data["hygiene_2024"]
+    hyg25 = data["hygiene_2025"]
+    gates24 = {g["gate_id"]: g for g in hyg24["scorecard"]["gates"]}
+    gates25 = {g["gate_id"]: g for g in hyg25["scorecard"]["gates"]}
+    g4_manifest = manifest.get("g4_right_censoring", {})
+    g4_obs_pct = float(g4_manifest.get("observed_pct", gates25["G4"]["observed_value"]))
+
+    mase7 = {t: float(s7[(t, CHAMPION)]["mase_median"]) for t in TARGETS_ORDER}
+    mase_p7 = {t: float(s7[(t, CHAMPION)]["mase_pooled"]) for t in TARGETS_ORDER}
+    cov7 = {t: float(s7[(t, CHAMPION)]["coverage_median"]) for t in TARGETS_ORDER}
+    cov_conf7 = {t: float(s7[(t, "gbdt_conformal")]["coverage_median"]) for t in TARGETS_ORDER}
+    phase7 = {t: float(s7[(t, CHAMPION)]["peak_abs_median"]) for t in TARGETS_ORDER}
+    xcorr7 = {t: float(s7[(t, CHAMPION)]["xcorr_lag"]) for t in TARGETS_ORDER}
+    ev_mae7 = {t: float(s7[(t, CHAMPION)]["event_mae"]) for t in TARGETS_ORDER}
+    delta7 = {t: float(s7[(t, CHAMPION)]["delta_r2_median"]) for t in TARGETS_ORDER}
+    sign7 = {t: float(s7[(t, CHAMPION)]["sign_hit_median"]) for t in TARGETS_ORDER}
+    worst7 = {t: float(s7[(t, CHAMPION)]["mase_worst"]) for t in TARGETS_ORDER}
+    pers_phase = {t: float(s7[(t, "persistencia")]["peak_abs_median"]) for t in TARGETS_ORDER}
+
+    mase6 = {t: float(s6[(t, CHAMPION)]["mase_median"]) for t in TARGETS_ORDER}
+    cov6 = {t: float(s6[(t, CHAMPION)]["coverage_median"]) for t in TARGETS_ORDER}
+    delta6 = {t: float(s6[(t, CHAMPION)]["delta_r2_median"]) for t in TARGETS_ORDER}
+
+    uti_gain_pct = (1.0 - mase7["uti_adulto"]) * 100.0
+    cli_gain_pct = (1.0 - mase7["clinico"]) * 100.0
+    resp_gain_pct = (1.0 - mase7["respiratorio"]) * 100.0
+
+    # Contagens dinâmicas de higiene 2025
+    n_fail_25 = int(hyg25["scorecard"]["failed_count"])
+    n_warn_25 = int(hyg25["scorecard"]["warn_count"])
+    hyg_kpi_val = f"{n_fail_25} FAIL · {n_warn_25} WARN"
+
+    # Regiões-âncora e tabelas W15-24
+    anchors = anchor_entities(data["preds"])
+    anchor_blocks: list[str] = []
+    for idx, ent in enumerate(anchors, start=1):
+        rows_w = _build_flood_window_rows(data["preds"], data["panel"], data["cf_df"], ent)
+        anchor_blocks.append(
+            f"<h3>4.1.{idx} Janela da enchente de 2024 — {html.escape(ent)}</h3>"
+            + table(
+                [
+                    "Semana",
+                    "Chuva mont. (mm)",
+                    "BSTS (leitos/dia)",
+                    "P50 (leitos/dia)",
+                    "P90",
+                    "Observado",
+                    "Erro",
+                    "Na banda",
+                ],
+                rows_w,
+                "small",
+            )
+        )
+
+    # Ranking estadual afetado (2024 W15-24 vs W1-14)
+    rank_rows = [
+        [
+            html.escape(str(r["nome_regiao_saude"])),
+            pt(float(r["base_beds"]), 1),
+            pt(float(r["flood_beds"]), 1),
+            f"{float(r['delta_pct']):+.1f}%".replace(".", ","),
+            pt(float(r["rain_sum"]), 0),
+        ]
+        for r in data["state_ranking"]
+    ]
+    rank_tbl = table(
+        ["Região de saúde", "Base W1–14 (leitos/dia)", "Enchente W15–24", "Variação %", "Chuva mont. (mm)"],
+        rank_rows,
+        "small",
+    )
+
+    # Onda 2 (Leptospirose) + Respiratório / SRAG não-UTI vintage em 2024 W15-28 (supressão n < 5)
+    w2_rows = [
+        [
+            str(r["semana_epi"]),
+            suppress_count(r["lepto"]),
+            suppress_count(r["resp_pd"]),
+            suppress_count(r["srag_non_uti"]),
+            pt(float(r["rain_mean"]), 1),
+        ]
+        for r in data["wave2_rows"]
+    ]
+    w2_tbl = table(
+        [
+            "Semana (2024)",
+            "Leptospirose (intern.)",
+            "Respiratório (pac.-dia)",
+            "SRAG não-UTI vintage",
+            "Chuva média (mm)",
+        ],
+        w2_rows,
+        "small",
+    )
+
+    # SimPy e BSTS summary table
+    sim_tbl_rows = [
+        [
+            html.escape(str(r["entity"])),
+            f"{r['base_beds']} (+{r['surge_beds']} surge; -{r['polder_loss_pct']}% pôlder)",
+            f"{r['bsts_excess_beds_day']:+.1f}".replace(".", ","),
+            f"{r['h0_peak_queue']} pac. ({r['h0_overload_days']}d ≥95%)",
+            f"{r['h2_peak_queue']} pac. ({r['h2_overload_days']}d ≥95%)",
+            f"{r['queue_reduction_pct']:.1f}% ({r['overload_days_saved']}d)".replace(".", ","),
+        ]
+        for r in data["sim_rows"]
+    ]
+    sim_tbl = table(
+        [
+            "Região-âncora",
+            "Capacidade simulada",
+            "Excesso BSTS (leitos/dia)",
+            "Reativo h=0",
+            "Proativo h=2",
+            "Redução fila (dias salvos)",
+        ],
+        sim_tbl_rows,
+        "small",
+    )
+
+    # Comparação 7-fold & 6-fold Champion-Challenger
+    comp_candidates = ("stacked_delta_agaci", "gbdt_agaci", "gbdt_conformal", "ridge_pooled", "persistencia")
+    comp_rows: list[list[str]] = []
+    for tgt in TARGETS_ORDER:
+        for cand in comp_candidates:
+            r7 = s7.get((tgt, cand))
+            r6 = s6.get((tgt, cand))
+            if not r7 or not r6:
+                continue
+            comp_rows.append(
+                [
+                    TARGET_LABEL[tgt],
+                    f"<code>{html.escape(cand)}</code>",
+                    pt(float(r6["mase_median"]), 4),
+                    pt(float(r7["mase_median"]), 4),
+                    pt(float(r7["mase_pooled"]), 4),
+                    pt(float(r7["coverage_median"]) * 100, 1) + "%",
+                    pt(float(r7["delta_r2_median"]), 3),
+                    str(int(r7["monotonic_violations"])),
+                ]
+            )
+    comp_tbl = table(
+        [
+            "Alvo",
+            "Modelo",
+            "MASE 6-fold",
+            "MASE 7-fold",
+            "MASE pooled",
+            "Cobertura 7f",
+            "ΔR² 7f",
+            "Viol. mono.",
+        ],
+        comp_rows,
+        "small",
+    )
+
+    # Scorecard higiene por alvo (2024 vs 2025)
+    hyg_target_rows: list[list[str]] = []
+    for tgt in TARGETS_ORDER:
+        t24 = {g["gate_id"]: g for g in hyg24["by_target"][tgt]["scorecard"]["gates"]}
+        t25 = {g["gate_id"]: g for g in hyg25["by_target"][tgt]["scorecard"]["gates"]}
+        hyg_target_rows.append(
+            [
+                TARGET_LABEL[tgt],
+                f"{t25['G1']['status']} ({pt(float(t25['G1']['observed_value']), 2)})",
+                f"{t25['G3']['status']} ({pt(float(t25['G3']['observed_value']) * 100, 1)}%)",
+                f"{t24['G4']['status']} ({pt(float(t24['G4']['observed_value']), 1)}%)",
+                f"{t25['G4']['status']} ({pt(float(t25['G4']['observed_value']), 1)}%)",
+            ]
+        )
+    hyg_target_tbl = table(
+        ["Alvo", "G1 VIF (2025)", "G3 Capacidade (2025)", "G4 Cauda (2024)", "G4 Cauda (2025)"],
+        hyg_target_rows,
+        "small",
+    )
 
     inv_rows = [
-        [f"<code>{html.escape(i['name'])}</code>", f"{i['rows']:,}".replace(",", "."), str(i["cols"]), pt(i["mb"], 1)]
-        for i in data["inventory"][:12]
+        [
+            f"<code>{html.escape(str(i['name']))}</code>",
+            f"{int(i['rows']):,}".replace(",", "."),
+            str(i["cols"]),
+            f"{int(i['nulls']):,}".replace(",", "."),
+            pt(float(i["mb"]), 2),
+            html.escape(str(i["lgpd"])),
+        ]
+        for i in data["inventory"][:16]
     ]
-    adr_tbl = table(["ADR", "Decisão"], [[f"<b>{c}</b>", html.escape(t)] for c, t in data["adrs"]])
+    adr_tbl = table(
+        ["ADR", "Decisão"],
+        [[f"<b>{html.escape(c)}</b>", md_inline_to_html(t)] for c, t in data["adrs"]],
+    )
+
+    srag_prof = data["oof_reports"].get("srag_vintage", {}).get("profile", {})
+    srag_n_rows = int(srag_prof.get("registros_rs_total", 241409))
+    srag_note = (
+        f"Agregada (2019–2025 ≤44; {srag_n_rows:,} reg. originais); "
+        "F43 rejeitada / H2–H3 planejado"
+    ).replace(",", ".")
 
     sources = [
-        ["SIH-SUS", "Sistema de Informações Hospitalares (DATASUS)", "Ativa", "Demanda e diárias de UTI"],
-        ["CNES", "Cadastro Nacional de Estabelecimentos de Saúde", "Ativa", "Capacidade e leitos"],
+        ["SIH-SUS", "Sistema de Informações Hospitalares (DATASUS)", "Ativa", "Demanda e diárias de UTI/clínico/respiratório"],
+        ["CNES", "Cadastro Nacional de Estabelecimentos de Saúde", "Ativa", "Capacidade instalada e leitos SUS/existentes"],
         ["IBGE", "Malhas e população municipal", "Ativa", "Mapa município → região de saúde"],
         ["NASA POWER", "Reanálise meteorológica diária", "Ativa", "Chuva, API, vento, umidade"],
-        ["ERA5-Land", "Reanálise climática europeia", "Ativa", "Validação cruzada de chuva"],
-        ["MapBiomas", "Uso e cobertura do solo", "Ativa", "Estáticas estruturais"],
-        ["ANA HidroWeb", "Cotas e vazões fluviométricas", "Parcial (401)", "Sinal físico de enchente"],
-        ["SIVEP-Gripe / SRAG", "Vigilância de SRAG (influenza/COVID/VSR)", "Solicitada", "Indicador líder respiratório"],
-        ["SINAN", "Agravos de notificação (leptospirose)", "Pendente", "Onda 2 pós-enchente"],
-        ["NOAA CPC", "Índices ENSO (ONI)", "Ativa", "Teleconexão climática"],
+        ["ERA5-Land", "Reanálise climática europeia (grade 0,1°)", "Ativa", "Chuva, umidade do solo e validação anti-G6"],
+        ["MapBiomas", "Uso e cobertura do solo", "Ativa", "Estáticas estruturais ponderadas anti-MAUP"],
+        ["ANA HidroWeb", "Cotas e vazões fluviométricas", "Fallback Zenodo", "Sinal físico de enchente"],
+        ["SIVEP-Gripe / SRAG", "Vigilância de SRAG (influenza/COVID/VSR)", srag_note, "Agregados UTI/não-UTI vintage (supressão n < 5; raw expurgado)"],
+        ["SINAN", "Agravos de notificação (leptospirose/dengue)", "Parcial (dengue ok; lepto bloqueado)", "Onda 2 pós-enchente"],
+        ["NOAA CPC", "Índices ENSO (ONI)", "Ativa", "Teleconexão climática com publication lag causal"],
         ["S2iD/FIDE", "Decretos e danos (MIDR)", "Pendente", "Deslocamento e dano à rede"],
         ["OxCGRT / mobilidade", "Stringência e mobilidade (2020–22)", "Não integrada", "Regime pandêmico"],
     ]
     src_tbl = table(
         ["Sigla", "Nome oficial", "Status", "Uso no pipeline"],
-        [[f"<b>{a}</b>", b, c, d] for a, b, c, d in sources],
+        [[f"<b>{html.escape(a)}</b>", html.escape(b), html.escape(c), html.escape(d)] for a, b, c, d in sources],
         "small",
     )
 
+    test_str = f"{verif['pytest_passed']} testes, cobertura {verif['coverage_pct']}%"
     stack = [
         ["Polars", "Dataframes lazy/streaming", "2 níveis (memória + Hive)"],
-        ["scikit-learn", "GBDT quantílico (histograma)", "Campeão (P50)"],
+        ["scikit-learn", "HistGradientBoosting (squared_error + monotonic_cst)", "Campeão (P50 + escala)"],
         ["AgACI", "Conformal adaptativo online, causal h=2", "Campeão (intervalos)"],
-        ["PyMC / NumPyro", "Bayes hierárquico (NUTS)", "Challenger"],
+        ["PyMC / nutpie", "Bayes hierárquico (NUTS)", "Challenger"],
         ["SimPy", "Simulação operacional de contingência", "Auditoria"],
-        ["statsmodels", "BSTS contrafactual", "Auditoria"],
-        ["pytest / pytest-cov", "242 testes, cobertura 85%", "Gate"],
-        ["ruff / mypy", "Lint e tipagem (--strict)", "Gate"],
-        ["pip-audit", "Vulnerabilidades de dependências", "Gate"],
+        ["statsmodels", "BSTS contrafactual (UnobservedComponents)", "Auditoria"],
+        ["pytest / pytest-cov", test_str, "Gate C-03"],
+        ["ruff / mypy / constraints", f"{verif['ruff_status']} · {verif['mypy_files']} src · {verif['constraints_files']} py", "Gates C-01/C-02/C-04"],
+        ["pip-audit", verif["pip_audit_status"], "Gate C-06"],
     ]
     stack_tbl = table(["Ferramenta", "Papel", "Estado"], stack, "small")
 
     rejected = [
-        ["ENSO RONI / BOM / SOI (E1–E3)", "Fase e MASE", "Sem ganho fora da amostra; removidos"],
-        ["Temperatura média", "Feature exógena", "Redundante com harmônicos sazonais"],
-        ["Modelagem do delta (Δy)", "Acurácia", "Δ é ruído (corr &lt; 0,05)"],
-        ["Neural quantílico (MLP)", "Nova classe", "+2,5% a +12,1% de MASE"],
-        ["Capacidade `existente`", "Correção de denominador", "MASE +0,56% / +1,14%"],
-        ["Fallback `capacity_median`", "Correção de fallback", "MASE −0,11%, mas cobertura −0,0006"],
-        ["SRAG (SIVEP) como feature", "ΔR²/fase", "Misto; nulo nas folds 2020/21"],
-        ["e-SUS SG (A17)", "Nowcast sindrômico", "Bloqueado (403) e sem histórico pré-2020"],
-        ["SINAN leptospirose (A16)", "Onda 2", "Bloqueado (FTP/TABNET)"],
-        ["Nowcast da cauda 2025", "Correção de censura", "Não corrige diárias (triângulo é de internações)"],
+        ["ENSO RONI / BOM / SOI (E1–E3)", "Fase e MASE", "Sem ganho fora da amostra; removidos (F26–F28)"],
+        ["Temperatura média (F31)", "Feature exógena", "Redundante com harmônicos sazonais; removida"],
+        ["Dengue SINAN (F25)", "Feature exógena", "+0,2% a +3,7% MASE; removida"],
+        ["Memória do choque (F20)", "Fase e MASE", "±0,3% MASE; removida"],
+        ["Ensemble calibrado (F22)", "Diversificação", "Perde em 4/5 alvos por correlação"],
+        ["Neural quantílico MLP (F32)", "Nova classe", "+2,5% a +12,1% de MASE; rejeitado"],
+        ["Capacidade <code>existente</code> (F33-b)", "Denominador", "MASE +0,56% / +1,14% (ADR-0009)"],
+        ["Fallback <code>capacity_median</code> (F33-c)", "Fallback CNES", "MASE −0,11%, mas cobertura −0,0006 (ADR-0010)"],
+        ["Delta-first exógeno (F36)", "Sem âncora", "ΔR² 0,160 &lt; 0,25; rejeitado"],
+        ["Stacking condicional (F37/F37b)", "P50 + AgACI", "Falha critérios pré-registro (F37b ΔR² 0,241)"],
+        ["Remoção de estáticas G1 (F38b)", "VIF 12,99→2,05", "Piora MASE clínico e ΔR² UTI; G1 é estrutural"],
+        ["SRAG (SIVEP) como feature (F43)", "ΔR²/fase", "Misto; nulo nas folds 2020/21; lag 10 dias"],
+        ["A12 calendário / A13 chuva futura (F41)", "Fase e ΔR²", "Sem ganho consistente nem com chuva perfeita"],
+        ["B4 multi-horizonte / B5 tendência (F39)", "ΔR²/fase", "Sem ganho confiável após corrigir vazamento"],
+        ["e-SUS SG (F45 / A17)", "Nowcast sindrômico", "Bloqueado (403) e sem histórico pré-2020"],
+        ["Nowcast da cauda 2025 (F46)", "Correção Chain-Ladder", "Corrige internações, não diárias"],
     ]
     rej_tbl = table(["Experimento", "Alvo", "Veredito"], rejected, "small")
 
     pend = [
-        [html.escape(p.title), html.escape(p.status), html.escape(p.note)]
+        [md_inline_to_html(p.title), md_inline_to_html(p.status), md_inline_to_html(p.note)]
         for p in data["pending"]
     ]
     pend_tbl = table(["Base / tópico", "Estado", "Por que importa"], pend, "small")
 
     limits = [
-        ["Erro de fase de 4,5–6,2 semanas", "Fig. 7; features defasadas (y_origin +2, roll4 +3–4)", "Indicador líder viral (SIVEP-Gripe, wastewater)", "Bloqueado externamente"],
-        ["Persistência domina (MASE ≈ 0,94)", "Seis experimentos rejeitados (ENSO, Δ, neural, capacidade)", "Aceitar o nowcast como produto; investir em dados, não em arquitetura", "Decisão registrada"],
-        ["2020–2021 são regime, não ruído", "Choque de 1,83× no estado; treino termina em 2018/2019", "Indicadores ex-ante (SRAG, ocupação COVID, vacinação); incerteza já coberta pelo AgACI", "Pesquisa aberta"],
-        ["CNES subcontado em 2020–2022", "25,5% dos estabelecimentos com UTI em 2021 sem cama declarada", "Auditar vocabulário `categoria_leito`; usar `existente` só onde validado", "Dívida de dado"],
-        ["Estabelecimentos faturam UTI sem cama", "Região 06/2021: 8 leitos e 475 diárias/semana", "Fonte alternativa (CNES detalhado/contratos SUS)", "Sem dados"],
-        ["Sobre-cobertura em regimes calmos", "Clínico 82,8%, respiratório 80,9% (nominal 80%)", "Vigiar custo de bandas largas; não é falha de acurácia", "Monitorar"],
-        ["ANA HidroWeb instável (401)", "Runbook de acesso", "Fallback Zenodo IPH-UFRGS", "Ativo"],
-        ["V2 nacional sem orçamento", "ADR-0008 / plano V2", "Extração incremental por UF com `dry_run` e teto de custo", "Bloqueado"],
-        ["Alias `*_pond`/`*_multihop`", "~50 referências em 9 scripts", "Manter compatibilidade; remover na v2.0", "Dívida documentada"],
+        [
+            f"Erro de fase de {pt(min(phase7.values()), 1)}–{pt(max(phase7.values()), 1)} semanas",
+            "Fig. 8; features defasadas (y_origin +2, roll4 +3–4)",
+            "Detector de onset com rótulo SRAG (H2) e re-piloto não-UTI vintage (H3)",
+            "Pré-registro Onda 2",
+        ],
+        [
+            f"Persistência domina UTI (MASE {pt(mase7['uti_adulto'], 3)})",
+            "16+ experimentos rejeitados (ENSO, Δ, neural, capacidade, F43)",
+            "Assumir nowcast calibrado + testar Ridge monotônico (H4) / BOCPD (H5)",
+            "Onda 2 planejada",
+        ],
+        [
+            f"2020–2021 são regime ({pt(data['pandemic']['ratio_2021'], 2)}× vs. 2019)",
+            "Treino termina em 2018/2019; AgACI cobre incerteza",
+            "Manter AgACI online (h=2) e bandas calibradas por regime",
+            "Mitigado (ADR-0012)",
+        ],
+        [
+            "CNES subcontado em 2020–2022",
+            "25,5% dos estabelecimentos com UTI em 2021 sem cama declarada",
+            "Testar habilitações HB + <code>capacity_median</code> em Onda 3 (H7)",
+            "Condicional Onda 3",
+        ],
+        [
+            "Censura de cauda em 2025 (G4 FAIL)",
+            f"Queda de {pt(g4_obs_pct, 1)}% nas 4 últimas semanas",
+            "Truncamento programático em <code>semana_epi &lt;= 44</code> (ADR-0011 Opção A)",
+            "Enforced",
+        ],
+        [
+            "ANA HidroWeb instável (401)",
+            "Runbook de acesso",
+            "Fallback Zenodo IPH-UFRGS + cotas GEFS na Onda 3 (H6)",
+            "Ativo",
+        ],
+        [
+            "V2 nacional sem orçamento",
+            "ADR-0008 / plano V2",
+            "Extração incremental por UF com <code>dry_run</code> e teto de custo",
+            "Planejado V2",
+        ],
     ]
     lim_tbl = table(["Limitação", "Evidência", "Contorno proposto", "Status"], limits, "small")
 
-    oracle_tbl = table(
-        ["Fold", "MASE atual", "Oráculo global", "Oráculo por região"],
-        [
-            ["2020", "1,095", "1,117 (pior)", "1,012 (−7,6%)"],
-            ["2021", "1,059", "1,057", "1,038 (−2,0%)"],
-            ["2024", "0,984", "0,984", "0,975 (−0,9%)"],
-        ],
-        "small",
-    )
-
     new_methods = [
-        ("Hetero-ST-GNN", "Grafo espaço-temporal heterogêneo", "Modelar fluxos intermunicipais e transbordamento entre regiões, hoje tratados por features agregadas."),
-        ("TimesFM 2.5 (Apache-2.0)", "Foundation model de séries temporais", "Zero-shot para regiões com histórico curto na V2 nacional."),
-        ("PyMC NUTS", "Inferência bayesiana hierárquica", "Pooling parcial com incerteza explícita para regiões pequenas."),
-        ("pymoo (Pareto)", "Otimização multiobjetivo", "Alocação de contingência com objetivos conflitantes (custo × cobertura)."),
-        ("ACI + Fine-Gray", "Conformal adaptativo + riscos competitivos", "Intervalos que se adaptam a regimes e a censura por alta/óbito."),
-        ("SHAP monotônico", "Explicabilidade restrita", "Auditar que o efeito da chuva permaneça não negativo."),
-        ("Leave-UF-Out", "Validação externa", "Medir transportabilidade para outras UFs antes da V2."),
+        ("H4 — Constrained Ridge + AgACI", "Onda 2 (pré-registrada)", "Ridge linear com restrição de não negatividade nas features hidrológicas, visando reduzir as violações monotônicas observadas no ridge_pooled."),
+        ("H5 — BOCPD / EWMA causal", "Onda 2 (pré-registrada)", "Detector bayesiano de ponto de mudança no stacked_delta_agaci sem depender de quantis futuros."),
+        ("H2/H3 — Detector SRAG não-UTI vintage", "Onda 2 (pré-registrada)", "Uso de srag_non_uti_region_week_vintage.parquet (DT_DIGITA &lt;= t0, n &gt;= 5) como rótulo de onset e sinal respiratório."),
+        ("Hetero-ST-GNN", "Fronteira V2 (Brasil)", "Grafo espaço-temporal heterogêneo para fluxos intermunicipais e transbordamento entre regiões."),
+        ("TimesFM 2.5 (Apache-2.0)", "Fronteira V2 (Brasil)", "Foundation model zero-shot para regiões com histórico curto na escala nacional."),
+        ("PyMC NUTS + pymoo Pareto", "Auditoria e prontidão", "Pooling bayesiano Região ⊂ Bacia e otimização multiobjetivo de contingência hospitalar."),
+        ("Leave-UF-Out", "Validação externa V2", "Medir transportabilidade entre estados brasileiros antes da adoção pública."),
     ]
     new_cards = "".join(card(t, f"<p><i>{sub}</i></p><p>{desc}</p>") for t, sub, desc in new_methods)
 
     model_cards = "".join(
         [
             card(
-                "GBDT quantílico + AgACI (campeão)",
-                "<p><b>Sigla:</b> Gradient Boosting Decision Trees com regressão quantílica e "
+                "GBDT location-scale monotônico + AgACI (campeão — ADR-0012)",
+                "<p><b>Sigla:</b> Gradient Boosting Decision Trees (<code>HistGradientBoostingRegressor</code>) + "
                 "<i>Aggregated Adaptive Conformal Inference</i>.</p>"
-                "<p><b>Onde:</b> alvos de ocupação (UTI adulto, clínico, respiratório).</p>"
-                "<p><b>Como:</b> as árvores ajustam P10/P50/P90/P95 por <i>pinball loss</i>; o AgACI "
-                "recalibra a largura online, agregando especialistas por pesos exponenciais e "
-                "respeitando a defasagem causal de 2 semanas. O P50 é o mesmo do conformal estático; "
-                "muda apenas a camada de incerteza.</p>"
-                "<p><b>Por quê:</b> resolve o problema de bandas estreitas em regimes novos "
-                "(2020–2021) sem tocar na acurácia pontual.</p>",
+                "<p><b>Onde:</b> alvos de ocupação (UTI adulto, UTI total, clínico e respiratório).</p>"
+                "<p><b>Como:</b> o estimador central usa <code>HistGradientBoostingRegressor(loss='squared_error', "
+                "monotonic_cst=...)</code> sobre o delta alvo (preservando 0 violações monotônicas em 100% das "
+                "folhas), acoplado a quantis residuais heterocedásticos escalados pelo porte regional "
+                "(<code>y_roll12</code>). Nos intervalos, o <code>AgACI</code> online recalibra a largura "
+                "agregando especialistas por pesos exponenciais com defasagem causal <code>h=2</code> e "
+                "normalização por <code>capacidade_sem</code>.</p>"
+                "<p><b>Por quê:</b> garante cobertura ≥ 80% em todos os alvos (inclusive nos choques de "
+                "2020–2021) mantendo P50 idêntico ao <code>gbdt_conformal</code> e zero violações físicas.</p>",
             ),
             card(
                 "GBDT + conformal estático (challenger)",
                 "<p><b>Onde:</b> referência auditada da camada de intervalos.</p>"
-                "<p><b>Como:</b> corrige a largura com resíduos de calibração de 2023, normalizados "
-                "por uma escala de estresse hidrológico.</p>"
-                "<p><b>Por quê:</b> é simples e reproduzível; serve de <i>baseline</i> para mostrar "
-                "o ganho do AgACI em cobertura sob mudança de regime.</p>",
+                "<p><b>Como:</b> mesmo P50 do campeão, com largura calibrada apenas pelos resíduos do ano "
+                "anterior normalizados por estresse hidrológico.</p>"
+                "<p><b>Por quê:</b> serve de controle direto para provar o ganho de cobertura do AgACI "
+                "sem confundir acurácia pontual com calibração.</p>",
             ),
             card(
                 "Persistência",
                 "<p><b>Onde:</b> baseline obrigatório em toda a régua.</p>"
-                "<p><b>Como:</b> repete a ocupação da semana de origem (t₀) e estima dispersão pelos "
-                "resíduos de treino.</p>"
+                "<p><b>Como:</b> repete a ocupação da semana de origem (t₀) sem somar deslocamento mediano "
+                "ao P50, estimando dispersão pelos resíduos causais de treino.</p>"
                 "<p><b>Por quê:</b> piso honesto; se o campeão não vence a persistência, não há valor "
                 "preditivo real.</p>",
             ),
@@ -524,13 +1288,21 @@ def build_html(data: dict) -> str:
                 "Sazonal ingênuo",
                 "<p><b>Onde:</b> baseline secundário.</p>"
                 "<p><b>Como:</b> repete a mesma semana do ano anterior (lag 52).</p>"
-                "<p><b>Por quê:</b> captura sazonalidade sem aprender relações espúrias.</p>",
+                "<p><b>Por quê:</b> captura sazonalidade anual sem aprender relações espúrias.</p>",
             ),
             card(
                 "Ridge agrupado (pooled)",
                 "<p><b>Onde:</b> challenger linear.</p>"
-                "<p><b>Como:</b> regressão linear regularizada sobre o delta, com quantis empíricos.</p>"
-                "<p><b>Por quê:</b> referência interpretável; expõe quanto do ganho vem de não linearidade.</p>",
+                "<p><b>Como:</b> regressão linear regularizada sobre o delta, com quantis empíricos. "
+                "Sem restrição monotônica explícita, apresenta milhares de violações sob choque extremo.</p>"
+                "<p><b>Por quê:</b> referência linear interpretável; motiva a hipótese <code>H4</code>.</p>",
+            ),
+            card(
+                "Stacked Delta + AgACI (challenger)",
+                "<p><b>Onde:</b> combinação convexa de P50 exógeno e âncora, com AgACI.</p>"
+                "<p><b>Como:</b> mistura P50 do campeão e do modelo de delta usando peso otimizado em "
+                "calibração e limiar de volatilidade congelado em <code>cal_df</code>.</p>"
+                "<p><b>Por quê:</b> testa ganho de MASE com 0 violações monotônicas.</p>",
             ),
             card(
                 "Hurdle + Binomial Negativa",
@@ -539,164 +1311,190 @@ def build_html(data: dict) -> str:
                 "<p><b>Por quê:</b> evita prever frações de internação em séries de contagem.</p>",
             ),
             card(
-                "Bayes hierárquico (PyMC)",
-                "<p><b>Onde:</b> challenger de pooling regional.</p>"
-                "<p><b>Como:</b> Negative Binomial com efeitos parciais Região ⊂ Bacia, via NUTS.</p>"
-                "<p><b>Por quê:</b> regiões pequenas emprestam força das vizinhas; incerteza explícita.</p>",
-            ),
-            card(
                 "Neural quantílico (MLP) — rejeitado",
                 "<p><b>Onde:</b> spike metodológico, candidato opt-in.</p>"
-                "<p><b>Como:</b> MLP com cabeça P10–P95 treinada por <i>pinball loss</i>.</p>"
-                "<p><b>Por quê:</b> testar se uma nova classe quebra a persistência. Resultado: não "
-                "quebrou (+2,5% a +12,1% de MASE).</p>",
+                "<p><b>Como:</b> MLP com cabeça P10–P95 otimizada por função de perda quantílica.</p>"
+                "<p><b>Por quê:</b> testar se outra família arquitetural quebra a persistência sem líder viral "
+                "(não quebrou).</p>",
             ),
         ]
     )
 
     encyclo = [
         ("MASE", "Erro absoluto médio escalonado pela persistência. MASE = 1 significa empatar com o ingênuo; abaixo de 1, há ganho."),
-        ("MAE", "Erro absoluto médio, na unidade do alvo (leitos-dia/semana)."),
-        ("Pinball loss", "Perda assimétrica que treina cada quantil; é a função de perda da regressão quantílica."),
+        ("MASE pooled", "Razão entre o MAE global concatenado de todas as regiões/semanas e o MAE global da persistência (protege contra médias instáveis por região)."),
+        ("MAE e Event MAE", "Erro absoluto médio geral e restrito às semanas de evento extremo (janela de cheia/surto), em diárias ou pacientes-dia."),
+        ("Pinball loss", "Métrica assimétrica de avaliação de quantis (P10/P50/P90/P95) que penaliza sub e superestimação conforme o nível nominal."),
         ("Cobertura empírica", "Fração de observações dentro da banda P10–P90; o alvo nominal é 80%."),
-        ("AgACI", "Conformal adaptativo que atualiza a largura da banda online, sem usar informação futura."),
-        ("VIF", "Fator de inflação de variância: mede colinearidade. Acima de 5 indica redundância."),
-        ("Censura à direita", "Queda artificial no fim da série por atraso de registro, não por queda real."),
-        ("Holdout intocado", "Ano lacrado (2025+) nunca lido durante o desenvolvimento."),
-        ("Catraca champion-challenger", "Regra que só promove um challenger se ele não piorar as métricas pré-registradas."),
-        ("Monotonicidade", "Restrição de que mais chuva/exposição não reduza a demanda prevista."),
-        ("MAUP", "Problema da unidade geográfica modificável: agregar municípios pode diluir o sinal."),
-        ("SUTVA", "Pressuposto de que o tratamento de uma unidade não afeta as demais."),
-        ("LGPD (n &lt; 5)", "Supressão de células pequenas para impedir reidentificação."),
-        ("ENSO", "El Niño–Oscilação Sul: teleconexão climática que modula chuva no Sul do Brasil."),
-        ("Ex-ante vs. ex-post", "Previsão com informação disponível na origem vs. análise retrospectiva completa."),
+        ("AgACI", "Conformal adaptativo que atualiza a largura da banda online (feedback lag h=2), sem usar informação futura."),
+        ("VIF", "Fator de inflação de variância: mede colinearidade entre covariáveis. Acima de 5 indica redundância linear."),
+        ("Censura à direita", "Queda artificial no fim da série por atraso de processamento/digitação (G4), não por queda real de demanda."),
+        ("Holdout intocado (2026)", "Ano lacrado (2026) nunca lido durante desenvolvimento ou baseline; 2025 permanece avaliação provisória (semana ≤ 44) enquanto G4 &gt; 10% (ADR-0011 Opção A)."),
+        ("Catraca champion-challenger", "Regra que só promove um challenger se ele superar o campeão sem regredir cobertura (&lt; 0,80), monotonicidade (&gt; 0) ou métricas secundárias."),
+        ("Monotonicidade", "Restrição estrutural (ADR-0001) de que mais chuva/exposição nunca reduza a demanda prevista."),
+        ("xcorr_lag", "Defasagem (em semanas) de máxima correlação cruzada entre série prevista e observada, complementando peak_abs_weeks."),
+        ("LGPD (n &lt; 5)", "Supressão de pequenas células nas saídas publicadas e agregados SRAG; zero PII e zero microdados individuais em disco (ADR-0005 Opção B)."),
+        ("ENSO", "El Niño–Oscilação Sul: teleconexão climática (ONI com publication lag causal) que modula chuva no Sul do Brasil."),
+        ("Ex-ante vs. ex-post", "Previsão com informação estritamente disponível em t₀ vs. análise retrospectiva completa."),
     ]
     encyclo_html = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in encyclo)
 
     metrics_rows = [
-        ["MASE — UTI adulto", pt(mase["uti_adulto"], 4), "Persistência (1,000)", "≈6% menos erro que repetir a semana atual"],
-        ["MASE — clínico", pt(mase["clinico"], 4), "Persistência (1,000)", "≈8% menos erro"],
-        ["MASE — respiratório", pt(mase["respiratorio"], 4), "Persistência (1,000)", "≈13% menos erro"],
-        ["Cobertura P10–P90 — UTI", pt(cov["uti_adulto"] * 100, 1) + "%", "Nominal 80%", "No alvo (1,4 pp acima)"],
-        ["Cobertura — clínico", pt(cov["clinico"] * 100, 1) + "%", "Nominal 80%", "Levemente acima (bandas conservadoras)"],
-        ["Cobertura — respiratório", pt(cov["respiratorio"] * 100, 1) + "%", "Nominal 80%", "No alvo"],
-        ["Pior fold — UTI", pt(worst["uti_adulto"], 4), "Persistência (1,000)", "2020: ainda acima de 1, por choque de regime"],
-        ["Erro de fase — UTI", pt(phase["uti_adulto"], 2) + " sem.", "Persistência (1,92)", "Pico chega ~3,6 semanas depois do previsto"],
-        ["Erro de fase — clínico", pt(phase["clinico"], 2) + " sem.", "Persistência (2,00)", "Pico ~2,5 semanas atrasado"],
-        ["Erro de fase — respiratório", pt(phase["respiratorio"], 2) + " sem.", "Persistência (3,63)", "Pico ~2,6 semanas atrasado"],
-        ["ΔR² da mudança — UTI", pt(delta_r2["uti_adulto"], 3), "0 = persistência", "Explica só 7,8% da mudança: nowcast"],
-        ["ΔR² da mudança — clínico", pt(delta_r2["clinico"], 3), "0 = persistência", "Habilidade real, modesta"],
-        ["ΔR² da mudança — respiratório", pt(delta_r2["respiratorio"], 3), "0 = persistência", "Próximo do piso de 0,20"],
-        ["Acerto de sinal — UTI", pt(sign_hit["uti_adulto"] * 100, 1) + "%", "50% = moeda", "Direção levemente melhor que o acaso"],
-        ["Violações monotônicas", "0", "Esperado: 0", "Respostas fisicamente coerentes"],
-        ["G1 — VIF máximo", pt(gates["G1"]["observed_value"], 2), "Limite 5,00", "Colinearidade estrutural de estáticas"],
-        ["G3 — razão de ocupação", pt(gates["G3"]["observed_value"] * 100, 0) + "%", "Limite 130%", "Subcontagem CNES 2020–2022"],
-        ["G4 — queda de cauda", pt(gates["G4"]["observed_value"], 1) + "%", "Limite 25%", "Sazonalidade (semana 52), não censura"],
+        ["MASE mediano 7f — UTI adulto", pt(mase7["uti_adulto"], 4), "Persistência (1,0000)", f"{uti_gain_pct:.1f}% menos erro mediano (pooled {pt(mase_p7['uti_adulto'], 4)})".replace(".", ",")],
+        ["MASE mediano 7f — UTI total", pt(mase7["uti_total"], 4), "Persistência (1,0000)", f"{(1 - mase7['uti_total']) * 100:.1f}% menos erro mediano (pooled {pt(mase_p7['uti_total'], 4)})".replace(".", ",")],
+        ["MASE mediano 7f — clínico", pt(mase7["clinico"], 4), "Persistência (1,0000)", f"{cli_gain_pct:.1f}% menos erro mediano (pooled {pt(mase_p7['clinico'], 4)})".replace(".", ",")],
+        ["MASE mediano 7f — respiratório", pt(mase7["respiratorio"], 4), "Persistência (1,0000)", f"{resp_gain_pct:.1f}% menos erro mediano (pooled {pt(mase_p7['respiratorio'], 4)})".replace(".", ",")],
+        ["Cobertura P10–P90 — UTI adulto", pt(cov7["uti_adulto"] * 100, 1) + "%", f"Nominal 80% · Conformal {pt(cov_conf7['uti_adulto'] * 100, 1)}%", "Acima do piso nominal; supera conformal estático"],
+        ["Cobertura P10–P90 — UTI total", pt(cov7["uti_total"] * 100, 1) + "%", f"Nominal 80% · Conformal {pt(cov_conf7['uti_total'] * 100, 1)}%", "AgACI recupera piso ≥ 80%"],
+        ["Cobertura P10–P90 — clínico", pt(cov7["clinico"] * 100, 1) + "%", f"Nominal 80% · Conformal {pt(cov_conf7['clinico'] * 100, 1)}%", "Calibração estável acima de 80%"],
+        ["Cobertura P10–P90 — respiratório", pt(cov7["respiratorio"] * 100, 1) + "%", f"Nominal 80% · Conformal {pt(cov_conf7['respiratorio'] * 100, 1)}%", "Calibração estável acima de 80%"],
+        ["Pior fold — UTI adulto", pt(worst7["uti_adulto"], 4), "Persistência (1,0000)", "Choque pandêmico de regime em 2020–2021"],
+        ["Erro de fase / xcorr_lag — UTI adulto", f"{pt(phase7['uti_adulto'], 2)} sem. (lag {pt(xcorr7['uti_adulto'], 1)})", f"Persistência ({pt(pers_phase['uti_adulto'], 2)} sem.)", "Pico chega atrasado; xcorr_lag = 2,0 semanas"],
+        ["Erro de fase / xcorr_lag — clínico", f"{pt(phase7['clinico'], 2)} sem. (lag {pt(xcorr7['clinico'], 1)})", f"Persistência ({pt(pers_phase['clinico'], 2)} sem.)", "Defasagem estrutural da âncora h=2"],
+        ["Erro de fase / xcorr_lag — respiratório", f"{pt(phase7['respiratorio'], 2)} sem. (lag {pt(xcorr7['respiratorio'], 1)})", f"Persistência ({pt(pers_phase['respiratorio'], 2)} sem.)", "Requer sinal líder viral (H2/H3)"],
+        ["Event MAE (7f) — UTI adulto / clínico / resp.", f"{pt(ev_mae7['uti_adulto'], 1)} / {pt(ev_mae7['clinico'], 1)} / {pt(ev_mae7['respiratorio'], 1)}", "Unidade do alvo", "Erro médio nas semanas de evento extremo"],
+        ["ΔR² da mudança — UTI adulto (7f / 6f)", f"{pt(delta7['uti_adulto'], 3)} / {pt(delta6['uti_adulto'], 3)}", "0 = persistência (piso 0,20)", f"Explica ~{pt(delta7['uti_adulto'] * 100, 1)}% da mudança: nowcast calibrado"],
+        ["ΔR² da mudança — clínico (7f / 6f)", f"{pt(delta7['clinico'], 3)} / {pt(delta6['clinico'], 3)}", "0 = persistência (piso 0,20)", "Habilidade real em 2019–2024; queda em 2025"],
+        ["ΔR² da mudança — respiratório (7f / 6f)", f"{pt(delta7['respiratorio'], 3)} / {pt(delta6['respiratorio'], 3)}", "0 = persistência (piso 0,20)", "Próximo do piso de 0,20"],
+        ["Acerto de sinal — UTI adulto", pt(sign7["uti_adulto"] * 100, 1) + "%", "50% = acaso", "Direção da mudança semanal"],
+        ["Violações monotônicas (campeão)", str(int(s7[("uti_adulto", CHAMPION)]["monotonic_violations"])), "Esperado: 0", "Coerência física exata (ADR-0001)"],
+        ["G1 — VIF máximo (2025)", pt(float(gates25["G1"]["observed_value"]), 2), f"Limite {pt(float(gates25['G1']['threshold']), 2)}", "Colinearidade estrutural de estáticas"],
+        ["G3 — razão máxima CNES (2025)", pt(float(gates25["G3"]["observed_value"]) * 100, 1) + "%", f"Limite {pt(float(gates25['G3']['threshold']) * 100, 0)}%", "Subcontagem CNES (2020–2022)"],
+        ["G4 — queda de cauda (2024 / 2025)", f"{pt(float(gates24['G4']['observed_value']), 1)}% / {pt(float(gates25['G4']['observed_value']), 1)}%", f"Limite {pt(float(gates25['G4']['threshold']), 1)}%", "2024 WARN (sazonalidade); 2025 FAIL (censura → ≤44)"],
     ]
-    metrics_tbl = table(["Métrica", "Valor", "Comparação", "Leitura prática"], metrics_rows)
+    metrics_tbl = table(["Métrica", "Valor", "Comparação", "Leitura prática"], metrics_rows, "small")
 
-    sha = data["sha"]
+    f25_rows = [
+        [
+            TARGET_LABEL[t],
+            pt(float(s25[(t, CHAMPION)]["mase_median"]), 4),
+            pt(float(s25[(t, CHAMPION)]["mase_pooled"]), 4),
+            pt(float(s25[(t, CHAMPION)]["coverage_median"]) * 100, 1) + "%",
+            pt(float(s25[(t, CHAMPION)]["delta_r2_median"]), 3),
+            pt(float(s25[(t, CHAMPION)]["peak_abs_median"]), 1),
+            pt(float(s25[(t, CHAMPION)]["xcorr_lag"]), 1),
+            pt(float(s25[(t, CHAMPION)]["event_mae"]), 1),
+        ]
+        for t in TARGETS_ORDER
+        if (t, CHAMPION) in s25
+    ]
+
+    f03_24 = data["oof_reports"].get("f03_2024", {})
+    f03_25 = data["oof_reports"].get("f03_2025", {})
+    f03_note = (
+        f"OOF hidrológico F03 causal (<= 2024: {f03_24.get('n_folds', 'n/d')} folds, "
+        f"corr={pt(float(f03_24.get('corr_rain_severity', 0.0)), 3)}, "
+        f"viol={f03_24.get('autograd_violation_rate', 0.0)}; "
+        f"<= 2025: {f03_25.get('n_folds', 'n/d')} folds, "
+        f"corr={pt(float(f03_25.get('corr_rain_severity', 0.0)), 3)}, "
+        f"viol={f03_25.get('autograd_violation_rate', 0.0)})."
+    )
+
+    pandemic = data["pandemic"]
+    g4_2025_badge = f"G4 2025 {gates25['G4']['status']} ({pt(g4_obs_pct, 1)}%)"
+
     return f"""<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
-<title>Relatório Técnico — Previsão de Leitos {VERSION}</title>
+<title>Relatório Técnico — Previsão de Leitos {html.escape(version)}</title>
 <style>
 @page {{ size: A4; margin: 15mm 14mm 18mm 14mm; }}
 * {{ box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
-body {{ font-family: "DejaVu Sans", Arial, sans-serif; color: #1b2733; font-size: 9.6pt; line-height: 1.45; margin: 0; }}
+body {{ font-family: "DejaVu Sans", Arial, sans-serif; color: #1b2733; font-size: 9.4pt; line-height: 1.43; margin: 0; }}
 h1, h2, h3, h4 {{ color: #08304a; margin: 0 0 6px 0; }}
-h2 {{ font-size: 16pt; }}
-h3 {{ font-size: 11.5pt; margin-top: 14px; }}
+h2 {{ font-size: 15.5pt; }}
+h3 {{ font-size: 11pt; margin-top: 12px; page-break-after: avoid; }}
 p {{ margin: 0 0 7px 0; text-align: justify; }}
-.cover {{ background: linear-gradient(135deg, #072a40 0%, #0b4a6f 55%, #115e59 100%); color: #fff; padding: 26px 28px 22px; border-radius: 6px; }}
-.cover h1 {{ color: #fff; font-size: 23pt; line-height: 1.15; margin-bottom: 8px; }}
-.cover .sub {{ color: #cfe6f2; font-size: 10.5pt; }}
-.meta {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 16px; font-size: 8pt; }}
+.cover {{ background: linear-gradient(135deg, #072a40 0%, #0b4a6f 55%, #115e59 100%); color: #fff; padding: 24px 26px 20px; border-radius: 6px; }}
+.cover h1 {{ color: #fff; font-size: 22pt; line-height: 1.15; margin-bottom: 8px; }}
+.cover .sub {{ color: #cfe6f2; font-size: 10.2pt; }}
+.meta {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; font-size: 8pt; }}
 .meta div {{ background: rgba(255,255,255,.12); border-radius: 4px; padding: 7px 9px; }}
 .meta b {{ display: block; color: #9fd3e8; font-weight: 600; }}
-.banner {{ background: #fff4e5; border-left: 5px solid #d55e00; color: #7a3600; padding: 9px 12px; margin: 14px 0; font-size: 8.8pt; font-weight: 600; }}
-.toc {{ columns: 2; font-size: 9pt; margin: 10px 0 6px; }}
+.banner {{ background: #fff4e5; border-left: 5px solid #d55e00; color: #7a3600; padding: 9px 12px; margin: 12px 0; font-size: 8.6pt; font-weight: 600; }}
+.toc {{ columns: 2; font-size: 8.8pt; margin: 8px 0 6px; }}
 .toc li {{ margin-bottom: 3px; }}
-.kpis {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin: 12px 0 4px; }}
-.kpi {{ border: 1px solid #d7e3ec; border-radius: 5px; padding: 9px 11px; background: #fbfdff; page-break-inside: avoid; }}
-.kpi-value {{ font-size: 17pt; font-weight: 700; color: #0b4a6f; font-variant-numeric: tabular-nums; }}
-.kpi-label {{ font-size: 8.4pt; font-weight: 600; color: #123; }}
-.kpi-note {{ font-size: 7.6pt; color: #5a6b7a; }}
+.kpis {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 4px; }}
+.kpi {{ border: 1px solid #d7e3ec; border-radius: 5px; padding: 8px 10px; background: #fbfdff; page-break-inside: avoid; }}
+.kpi-value {{ font-size: 16pt; font-weight: 700; color: #0b4a6f; font-variant-numeric: tabular-nums; }}
+.kpi-label {{ font-size: 8.3pt; font-weight: 600; color: #123; }}
+.kpi-note {{ font-size: 7.5pt; color: #5a6b7a; }}
 .kpi.warn .kpi-value {{ color: #b34700; }}
 .kpi.bad .kpi-value {{ color: #a02020; }}
 .chapter {{ page-break-before: always; }}
-.chapter h2 {{ border-bottom: 3px solid #0b4a6f; padding-bottom: 5px; margin-bottom: 10px; }}
+.chapter h2 {{ border-bottom: 3px solid #0b4a6f; padding-bottom: 5px; margin-bottom: 10px; page-break-after: avoid; }}
 .chapter .num {{ color: #009e73; }}
-.fig {{ page-break-inside: avoid; margin: 10px 0 12px; }}
+.fig {{ page-break-inside: avoid; margin: 9px 0 11px; }}
 .fig img {{ width: 100%; border: 1px solid #e2ebf2; border-radius: 4px; }}
-.fig figcaption {{ font-size: 8.2pt; color: #4a5a68; margin-top: 4px; }}
-table {{ width: 100%; border-collapse: collapse; font-size: 8.3pt; margin: 8px 0 12px; page-break-inside: avoid; }}
-th {{ background: #08304a; color: #fff; text-align: left; padding: 5px 6px; font-weight: 600; }}
+.fig figcaption {{ font-size: 8.0pt; color: #4a5a68; margin-top: 4px; }}
+table {{ width: 100%; border-collapse: collapse; font-size: 8.0pt; margin: 7px 0 11px; page-break-inside: avoid; }}
+th {{ background: #08304a; color: #fff; text-align: left; padding: 4px 6px; font-weight: 600; }}
 td {{ padding: 4px 6px; border-bottom: 1px solid #e3ebf1; vertical-align: top; }}
 tbody tr:nth-child(even) {{ background: #f7fafc; }}
 td:last-child, th:last-child {{ font-variant-numeric: tabular-nums; }}
-table.small {{ font-size: 7.6pt; }}
-code {{ background: #eef3f7; padding: 1px 3px; border-radius: 3px; font-size: 7.4pt; }}
-.model-card {{ border: 1px solid #dbe6ee; border-left: 4px solid #0072b2; border-radius: 4px; padding: 8px 10px; margin: 7px 0; page-break-inside: avoid; }}
-.model-card h4 {{ font-size: 9.6pt; }}
-.model-card p {{ font-size: 8.4pt; margin-bottom: 3px; }}
-.box {{ border-radius: 5px; padding: 9px 12px; margin: 10px 0; page-break-inside: avoid; font-size: 8.6pt; }}
+table.small {{ font-size: 7.3pt; }}
+code {{ background: #eef3f7; padding: 1px 3px; border-radius: 3px; font-size: 7.2pt; }}
+.model-card {{ border: 1px solid #dbe6ee; border-left: 4px solid #0072b2; border-radius: 4px; padding: 7px 10px; margin: 6px 0; page-break-inside: avoid; }}
+.model-card h4 {{ font-size: 9.4pt; }}
+.model-card p {{ font-size: 8.2pt; margin-bottom: 3px; }}
+.box {{ border-radius: 5px; padding: 8px 11px; margin: 9px 0; page-break-inside: avoid; font-size: 8.4pt; }}
 .box.alert {{ background: #fff4e5; border-left: 4px solid #d55e00; }}
 .box.insight {{ background: #e8f2fb; border-left: 4px solid #0072b2; }}
 .box.ok {{ background: #e7f6ef; border-left: 4px solid #009e73; }}
-dl {{ font-size: 8.5pt; }}
-dt {{ font-weight: 700; color: #08304a; margin-top: 5px; }}
+dl {{ font-size: 8.3pt; }}
+dt {{ font-weight: 700; color: #08304a; margin-top: 4px; }}
 dd {{ margin: 1px 0 0 0; color: #33424f; }}
-.flow {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 10px 0; }}
-.flow div {{ background: #eef4f8; border-top: 3px solid #0b4a6f; border-radius: 4px; padding: 7px; font-size: 7.6pt; text-align: center; }}
-.badge {{ display: inline-block; background: #e7f6ef; color: #00664a; border: 1px solid #b7e0cd; border-radius: 10px; padding: 2px 8px; font-size: 7.4pt; margin: 2px; }}
+.flow {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 9px 0; }}
+.flow div {{ background: #eef4f8; border-top: 3px solid #0b4a6f; border-radius: 4px; padding: 6px; font-size: 7.4pt; text-align: center; }}
+.badge {{ display: inline-block; background: #e7f6ef; color: #00664a; border: 1px solid #b7e0cd; border-radius: 10px; padding: 2px 8px; font-size: 7.3pt; margin: 2px; }}
 .badge.bad {{ background: #fdecec; color: #8a1c1c; border-color: #efb9b9; }}
 ul {{ margin: 4px 0 8px 16px; padding: 0; }}
 li {{ margin-bottom: 3px; }}
 </style></head><body>
 
 <div class="cover">
-  <div class="sub">Pesquisa aberta · Rio Grande do Sul · V1</div>
+  <div class="sub">Pesquisa aberta · Rio Grande do Sul · V1 · Baseline saneado ({html.escape(run_id)})</div>
   <h1>Previsão de Leitos em Hospitais-Escola sob Risco de Enchentes</h1>
-  <div class="sub">Relatório Técnico-Científico de Resultados e Métodos — {VERSION} · {TODAY}</div>
-  <div class="sub" style="margin-top:6px">Campeão: <b>gbdt_agaci</b> — GBDT quantílico (P50) + AgACI adaptativo (intervalos)</div>
+  <div class="sub">Relatório Técnico-Científico de Resultados e Métodos — {html.escape(version)} · {html.escape(today)}</div>
+  <div class="sub" style="margin-top:6px">Campeão: <b>{CHAMPION}</b> — GBDT location-scale monotônico (P50) + AgACI adaptativo (intervalos)</div>
   <div class="meta">
-    <div><b>Commit</b>{sha}</div>
-    <div><b>Testes</b>242 passando · 85% cobertura</div>
-    <div><b>Holdout</b>2026 · 2025 provisório</div>
-    <div><b>Escopo</b>30 regiões · 2010–2024</div>
+    <div><b>Commit</b>{html.escape(sha)}</div>
+    <div><b>Testes</b>{html.escape(verif['pytest_passed'])} passando · {html.escape(verif['coverage_pct'])}% cobertura</div>
+    <div><b>Holdout</b>2026 lacrado · 2025 provisório (≤44)</div>
+    <div><b>Escopo</b>30 regiões · 2010–2025 (≤44)</div>
   </div>
 </div>
 
 <div class="banner">Fronteira clínica e privacidade: <b>Not for patient care or live clinical use.</b>
-Artefatos exclusivamente de pesquisa e avaliação metodológica. LGPD: zero PII; supressão de células n &lt; 5.</div>
+Artefatos exclusivamente de pesquisa e avaliação metodológica. LGPD: zero PII; {LGPD_BANNER_TEXT}</div>
 
 <h3>Sumário estrutural</h3>
 <ol class="toc">
   <li>Introdução conceitual: modelos, métodos e siglas</li>
   <li>Significado estatístico e demonstração visual das métricas</li>
   <li>Origem e rastreabilidade das bases de dados</li>
-  <li>Resultados ex-ante vs. observado e auditorias</li>
+  <li>Resultados ex-ante vs. observado, contrafactuais e auditorias</li>
   <li>Arquitetura, decisões irreversíveis (ADRs) e stack</li>
-  <li>Limitações, contornos e novos métodos</li>
+  <li>Limitações, contornos e agenda pós-baseline (Ondas 2 e 3)</li>
 </ol>
 
-<h3>Indicadores executivos</h3>
+<h3>Indicadores executivos ({html.escape(run_id)} · 7 folds 2019–2025 ≤44)</h3>
 <div class="kpis">
-  {kpi(pt(mase["uti_adulto"], 4), "MASE — UTI adulto", "vs. persistência (1,000)")}
-  {kpi(pt(mase["respiratorio"], 4), "MASE — respiratório", "≈13% menos erro que persistir")}
-  {kpi(pt(cov["uti_adulto"] * 100, 1) + "%", "Cobertura P10–P90", "nominal 80% · AgACI")}
-  {kpi(pt(delta_r2["uti_adulto"], 3), "ΔR² da mudança (UTI)", "0 = só repete a âncora", "warn")}
-  {kpi(pt(phase["uti_adulto"], 1) + " sem.", "Erro de fase (UTI)", "pico chega atrasado", "warn")}
-  {kpi("2 FAIL · 1 WARN", "Higiene G1/G3/G4", "causas diagnosticadas", "bad")}
+  {kpi(pt(mase7["uti_adulto"], 4), "MASE — UTI adulto", f"pooled {pt(mase_p7['uti_adulto'], 4)} · 6-fold {pt(mase6['uti_adulto'], 4)}")}
+  {kpi(pt(mase7["respiratorio"], 4), "MASE — respiratório", f"{resp_gain_pct:.1f}% menos erro que persistir".replace(".", ","))}
+  {kpi(pt(cov7["uti_adulto"] * 100, 1) + "%", "Cobertura P10–P90 (UTI)", f"nominal 80% · AgACI (6f {pt(cov6['uti_adulto'] * 100, 1)}%)")}
+  {kpi(pt(delta7["uti_adulto"], 3), "ΔR² da mudança (UTI)", f"6-fold {pt(delta6['uti_adulto'], 3)} · 0 = só repete âncora", "warn")}
+  {kpi(pt(phase7["uti_adulto"], 1) + " sem.", "Erro de fase (UTI)", f"xcorr_lag {pt(xcorr7['uti_adulto'], 1)} sem.", "warn")}
+  {kpi(hyg_kpi_val, "Higiene G1/G3/G4 (2025)", f"G4 2025 = {pt(g4_obs_pct, 1)}% (≤44)", "bad")}
 </div>
 
 <!-- CAPÍTULO 1 -->
 <div class="chapter">
 <h2><span class="num">1.</span> Introdução conceitual: modelos, métodos e siglas</h2>
-<p>O sistema estima, com duas semanas de antecedência, a ocupação de leitos (UTI adulto, clínico e
-respiratório) em 30 regiões de saúde do Rio Grande do Sul, a partir de chuva a montante, índices
-hidrológicos, exposição a aterros e teleconexões climáticas. O objetivo é <b>pesquisa metodológica</b>:
-medir honestamente o que é previsível e o que não é sob enchentes e choques epidêmicos.</p>
+<p>O sistema estima, com duas semanas de antecedência (<code>h=2</code>), a ocupação de leitos
+(UTI adulto, UTI total, clínico e respiratório) em 30 regiões de saúde do Rio Grande do Sul, a
+partir de chuva a montante, índices hidrológicos <code>F03</code> causais, exposição a aterros e
+teleconexões climáticas. O objetivo é exclusivamente <b>pesquisa metodológica</b>: medir
+honestamente o que é previsível e o que não é sob enchentes e choques epidêmicos.</p>
 
 <h3>1.1 Cartões de modelos</h3>
 {model_cards}
@@ -704,175 +1502,177 @@ medir honestamente o que é previsível e o que não é sob enchentes e choques 
 <h3>1.2 Enciclopédia conceitual</h3>
 <dl>{encyclo_html}</dl>
 
-<div class="box insight"><b>Por que duas camadas no campeão?</b> O GBDT entrega o P50 e os quantis
-brutos; o AgACI corrige apenas a <b>largura</b> da banda ao longo do tempo. Separar as duas coisas
-permite comparar acurácia (MASE) e calibração (cobertura) sem confundir uma com a outra.</div>
+<div class="box insight"><b>Por que separar P50 e intervalos no campeão?</b> O
+<code>QuantileGBDTForecaster</code> entrega a trajetória pontual (<code>P50</code>) com
+monotonicidade exata em <code>loss='squared_error'</code>; o <code>AgACI</code> recalibra apenas
+a <b>largura</b> da banda online (<code>h=2</code>). Isso permite comparar acurácia (MASE) e
+calibração (cobertura) sem confundir uma com a outra.</div>
 </div>
 
 <!-- CAPÍTULO 2 -->
 <div class="chapter">
 <h2><span class="num">2.</span> Significado estatístico e demonstração visual</h2>
-<p>A régua de origem móvel usa 6 folds (2019–2024): em cada fold, o treino termina dois anos antes,
-a calibração é o ano anterior e a avaliação é o ano corrente. O holdout de 2025 nunca é lido.</p>
+<p>A régua oficial de origem móvel em <code>{html.escape(run_id)}</code> utiliza <b>7 folds
+(2019–2025)</b>: em cada fold <i>y</i>, o treino termina em <code>y−2</code>, a calibração ocorre
+em <code>y−1</code> e a avaliação ocorre em <code>y</code>. Conforme a Emenda <b>ADR-0011 (Opção A)</b>,
+<b>2026 é o holdout lacrado</b> e <b>2025</b> é reportado como avaliação provisória truncada em
+<code>semana_epi &lt;= 44</code> devido à censura à direita (<code>G4 = {pt(g4_obs_pct, 1)}%</code>),
+reportando-se separadamente tanto o consolidado <b>6-fold histórico (2019–2024)</b> quanto o
+<b>7-fold oficial (2019–2025 ≤44)</b>.</p>
 
 <figure class="fig">{b64img(data['figs']['mase'], 'MASE por alvo')}
-<figcaption><b>Fig. 1</b> — MASE do campeão contra a linha de empate ingênuo (1,00). Todos os alvos
-ficam abaixo de 1: o modelo vence a persistência, com margem de 6% (UTI) a 13% (respiratório).</figcaption></figure>
+<figcaption><b>Fig. 1</b> — MASE mediano e pooled do campeão <code>{CHAMPION}</code> contra a
+persistência (1,000) em 7 folds (2019–2025 ≤44). Em UTI adulto o ganho mediano é de
+{pt(uti_gain_pct, 1)}% ({pt(mase7['uti_adulto'], 4)}); em clínico {pt(cli_gain_pct, 1)}%
+({pt(mase7['clinico'], 4)}); e em respiratório {pt(resp_gain_pct, 1)}%
+({pt(mase7['respiratorio'], 4)}).</figcaption></figure>
 
 <figure class="fig">{b64img(data['figs']['coverage'], 'Cobertura empírica')}
-<figcaption><b>Fig. 2</b> — Cobertura da banda P10–P90 contra o alvo nominal de 80%, agora com o AgACI.
-UTI adulto fica em 81,4%, clínico em 82,8% e respiratório em 80,9%: a banda deixou de ser estreita.
-O leve excesso em clínico é conservadorismo, não erro de calibração.</figcaption></figure>
+<figcaption><b>Fig. 2</b> — Cobertura P10–P90 de <code>{CHAMPION}</code> vs.
+<code>gbdt_conformal</code> contra o nominal de 80% (7 folds). O AgACI alcança
+{pt(cov7['uti_adulto'] * 100, 1)}% (UTI adulto), {pt(cov7['uti_total'] * 100, 1)}% (UTI total),
+{pt(cov7['clinico'] * 100, 1)}% (clínico) e {pt(cov7['respiratorio'] * 100, 1)}% (respiratório),
+superando o conformal estático em todos os alvos (base da promoção em ADR-0012).</figcaption></figure>
 
 <figure class="fig">{b64img(data['figs']['folds'], 'MASE por fold')}
-<figcaption><b>Fig. 3</b> — MASE fold a fold. 2020 e 2021 são os anos difíceis: o treino dessas folds
-termina em 2018 e 2019, antes da pandemia. A partir de 2022, quando o treino já contém 2020–2021,
-o desempenho volta a ficar consistentemente abaixo de 1.</figcaption></figure>
+<figcaption><b>Fig. 3</b> — Estabilidade fold a fold (<code>mase_pooled</code>). As folds pandêmicas
+(2020–2021) extrapolam um choque de {pt(pandemic['ratio_2021'], 2)}× sobre 2019 a partir de treino
+pré-pandêmico; a partir de 2022, quando o histórico incorpora 2020–2021, o erro retorna para baixo
+de 1,00. O ponto de 2025* reflete semanas ≤44.</figcaption></figure>
+
+<figure class="fig">{b64img(data['figs']['per_year'], 'Heatmap F47 por ano')}
+<figcaption><b>Fig. 4</b> — Diagnóstico F47 ano a ano (<code>backtest_per_year.csv</code>). Uso
+estritamente diagnóstico: evidencia a heterogeneidade de regime em 2020–2021 e a competitividade do
+<code>ridge_pooled</code> em respiratório (apesar de violações monotônicas não nulas), motivando o
+pré-registro de <code>H4</code> na Onda 2.</figcaption></figure>
 
 <figure class="fig">{b64img(data['figs']['skill'], 'Nível vs mudança')}
-<figcaption><b>Fig. 8</b> — MASE (nível) no eixo horizontal e ΔR² da mudança no vertical. Os três
-alvos parecem próximos no MASE, mas só clínico cruza o piso de 0,20 de habilidade sobre a mudança;
-UTI fica em 0,078. É a diferença entre <b>nowcast</b> e <b>previsão</b>.</figcaption></figure>
+<figcaption><b>Fig. 9</b> — Fronteira entre <i>nowcast</i> e previsão (MASE vs. ΔR²). UTI adulto
+({pt(delta7['uti_adulto'], 3)}) e UTI total ({pt(delta7['uti_total'], 3)}) ficam abaixo do piso de
+0,20 de habilidade sobre a mudança semanal, confirmando natureza de <b>nowcast calibrado</b>;
+respiratório ({pt(delta7['respiratorio'], 3)}) e clínico 6-fold ({pt(delta6['clinico'], 3)}) exibem
+sinal mais forte na mudança.</figcaption></figure>
 
 {metrics_tbl}
 
-<div class="box alert"><b>Leitura honesta:</b> o ganho de acurácia é real, mas modesto (6–13%), e o
-MASE é dominado pela âncora: em UTI, o modelo acrescenta <b>zero</b> variância explicada sobre a
-ocupação de duas semanas antes (ΔR² = 0,00) e explica apenas 7,8% da mudança. O problema que resta é
-o <b>erro de fase</b>: o pico previsto chega de 2,5 a 3,6 semanas depois do observado.</div>
+<div class="box alert"><b>Leitura honesta:</b> o ganho sobre a persistência é real, porém modesto
+({pt(uti_gain_pct, 1)}%–{pt(resp_gain_pct, 1)}% no MASE mediano 7-fold), e em UTI adulto o modelo explica
+apenas {pt(delta7['uti_adulto'] * 100, 1)}% da mudança (<code>ΔR² = {pt(delta7['uti_adulto'], 3)}</code>
+em 7 folds; <code>{pt(delta6['uti_adulto'], 3)}</code> em 6 folds). O gargalo principal permanece o
+<b>erro de fase</b> ({pt(phase7['uti_adulto'], 1)} semanas em UTI adulto, com
+<code>xcorr_lag = {pt(xcorr7['uti_adulto'], 1)}</code> sem.).</div>
 
-<h3>2.1 Régua de origem móvel</h3>
+<h3>2.1 Régua de origem móvel, pré-registro e determinismo</h3>
 <p>Cada fold <i>y</i> é construída com <b>treino ≤ y−2</b>, <b>calibração = y−1</b> e
-<b>avaliação = y</b>. O holdout nunca é lido: até a v1.8.0 era 2025; a partir da v1.9.0
-(ADR-0011), <b>2025 é avaliação e 2026 é o holdout</b>. O determinismo é garantido por
-seed fixa (42) e `random_state` fixo no GBDT; o bootstrap usa a mesma seed.</p>
-<p><b>Pré-registro:</b> o critério de aceitação é definido <i>antes</i> de rodar cada
-experimento; se falhar, o resultado é rejeitado e documentado — sem escolher a métrica
-depois de ver o resultado.</p>
+<b>avaliação = y</b>, sem vazamento de capacidade futura (<code>attach_capacity(..., train_end_year=y-2)</code>)
+e sem recalcular limiares de regime sobre <code>eval_df</code>. O holdout oficial é <b>2026
+(lacrado)</b>; <b>2025</b> é avaliação provisória (<code>semana_epi &lt;= 44</code>). O determinismo é
+garantido por <code>seed = {manifest.get('seed', 42)}</code> propagada a todos os estimadores no
+registro e ao bootstrap por cluster de bacia (<code>n_boot = {manifest.get('n_boot', 50)}</code>).</p>
 
 <h3>2.2 Definição das métricas</h3>
 {table(["Métrica", "Definição", "Leitura"], [
-    ["MASE", "MAE do modelo ÷ MAE da persistência", "&lt;1 = ganho; 1 = empate; &gt;1 = pior"],
-    ["MAE", "Erro absoluto médio, na unidade do alvo (leitos-dia/semana)", "Quanto menor, melhor"],
-    ["Pinball loss", "Perda quantílica assimétrica que treina P10/P50/P90/P95", "Avalia o quantil, não só a média"],
+    ["MASE / MASE pooled", "MAE do modelo ÷ MAE da persistência (mediana por região ou razão global)", "&lt;1 = ganho; 1 = empate; &gt;1 = pior"],
+    ["MAE / Event MAE", "Erro absoluto médio global e nas semanas de choque/evento extremo", "Quanto menor, melhor"],
+    ["Pinball loss", "Perda assimétrica usada para auditar quantis P10/P50/P90/P95", "Avalia calibração de cauda"],
     ["Cobertura P10–P90", "Fração de observações dentro da banda", "Nominal 80%; &lt;80% = banda estreita"],
     ["ΔR² (mudança)", "1 − SSE(d_real − d_pred) ÷ SSE(d_real), com d = valor − y_origin", "0 = só repete a âncora; &gt;0 = prevê a mudança"],
-    ["Acerto de sinal", "Fração de semanas com o sinal da mudança correto", "50% = moeda"],
-    ["Erro de fase", "|semana do pico previsto − semana do pico observado|", "Quanto menor, melhor"],
+    ["Acerto de sinal", "Fração de semanas com o sinal da mudança correto", "50% = acaso"],
+    ["Erro de fase / xcorr_lag", "|semana do pico previsto − observado| e lag de máxima correlação cruzada", "Quanto menor, melhor"],
     ["Violações monotônicas", "Quedas do P50 quando o choque hidrológico aumenta", "Deve ser 0 (ADR-0001)"],
-    ["WMAPE", "Erro absoluto ponderado pelo volume", "Penaliza erro em regiões grandes"],
-])}
-
-<h3>2.3 Gates de higiene (G1–G8)</h3>
-<p>Os gates auditam a <b>coerência física e estatística</b> do painel antes de qualquer
-modelagem. Um gate em <b>FAIL</b> bloqueia a publicação do dossiê; <b>WARN</b> exige
-justificativa. Os limiares são os do código (`audit/data_hygiene.py`).</p>
-{table(["Gate", "O que verifica", "Limiar (FAIL / WARN)", "Status atual"], [
-    ["G1 — Colinearidade (VIF)", "Fator de inflação de variância entre covariáveis", "VIF ≤ 5,0 / &gt;3,5", "<b>FAIL</b> (12,99; estáticas MapBiomas)"],
-    ["G2 — Perda de join", "Linhas perdidas ao juntar bases", "≤ 0,1% / &gt;0,01%", "Não computado standalone"],
-    ["G3 — Conservação de capacidade", "Ocupação diária vs. leitos CNES; lacunas de capacidade", "≤ 130% e zero-cap ≤ 0,5%", "<b>FAIL</b> (848%; 1,01% zero-cap)"],
-    ["G4 — Censura à direita", "Queda das 4 últimas semanas vs. mediana de 12", "≤ 25% / &gt;10%", "2024 WARN (11,5%); <b>2025 FAIL</b> (37,9%)"],
-    ["G5 — Diluição MAUP", "Índice bruto vs. índice ponderado por área", "≤ 2,0 / &gt;1,5", "Não computado standalone"],
-    ["G6 — Colisão de grid", "Unidades no mesmo grid/elevação", "≤ 5% (Δ≤250 m)", "Não computado standalone"],
-    ["G7 — Pureza SUTVA", "Choque em doadores de controle", "shock ≤100; cap ≥1", "Não computado standalone"],
-    ["G8 — Rótulos degenerados", "Rótulos de surto sem variância", "&gt;1e-9", "Sem rótulos degenerados"],
 ], "small")}
 
-<h3>2.4 Critérios de aceitação e catraca</h3>
-<ul>
-  <li><b>Catraca champion-challenger:</b> um challenger só é promovido se melhorar o MASE
-  além do limiar, mantiver cobertura ≥ 0,80, tiver 0 violações monotônicas e não regredir
-  em métricas secundárias (Pinball P95, ECE).</li>
-  <li><b>Gate ΔR²:</b> challenger que vence no MASE mas tem ΔR² &lt; 0,20 e não supera o
-  campeão é <b>rejeitado</b> — o ganho vem de copiar a âncora, não de prever a mudança.</li>
-  <li><b>Holdout:</b> 2026 lacrado; 2025 é avaliação provisória (truncada em semana ≤44
-  enquanto o G4 estiver FAIL).</li>
-  <li><b>LGPD:</b> agregação na fronteira, supressão de células com n &lt; 5, zero PII.</li>
-</ul>
+<h3>2.3 Gates de higiene (G1–G8) e verificação mecânica</h3>
+<p>Os limiares são os implementados em <code>src/previsao_leitos/audit/data_hygiene.py</code>.
+Os resultados abaixo refletem diretamente <code>rs_v3_2024.json</code> e <code>rs_v3_2025.json</code>:</p>
+{hyg_target_tbl}
 
-<h3>2.5 Verificação mecânica e qualidade</h3>
 <table class="small"><thead><tr><th>Verificação</th><th>Comando</th><th>Resultado</th></tr></thead><tbody>
-<tr><td>Lint</td><td><code>ruff check</code></td><td>0 erros</td></tr>
-<tr><td>Tipagem</td><td><code>mypy --strict</code></td><td>0 erros (78 arquivos)</td></tr>
-<tr><td>Testes</td><td><code>pytest -m "not bigquery"</code></td><td><b>250 passed</b> (1 deselegido)</td></tr>
-<tr><td>Cobertura</td><td><code>pytest --cov</code></td><td><b>85%</b> (piso 80%)</td></tr>
-<tr><td>Piso do projeto</td><td><code>check_constraints</code></td><td>130 arquivos conformes</td></tr>
-<tr><td>Dependências</td><td><code>pip-audit</code></td><td>sem vulnerabilidades reportadas</td></tr>
-<tr><td>Reprodutibilidade</td><td><code>uv sync --frozen --dry-run</code></td><td>lock consistente</td></tr>
+<tr><td>Lint</td><td><code>uv run ruff check src tests scripts</code></td><td>{html.escape(verif['ruff_status'])}</td></tr>
+<tr><td>Tipagem</td><td><code>uv run mypy src</code></td><td>{html.escape(verif['mypy_status'])} ({html.escape(verif['mypy_files'])} arquivos)</td></tr>
+<tr><td>Testes</td><td><code>uv run pytest -m "not bigquery" --cov=src/previsao_leitos --cov-fail-under=80</code></td><td><b>{html.escape(verif['pytest_passed'])} passed</b> ({html.escape(verif['pytest_deselected'])} deselected)</td></tr>
+<tr><td>Cobertura</td><td><code>pytest-cov</code> (branch + line em <code>src/</code>)</td><td><b>{html.escape(verif['coverage_pct'])}%</b> (piso 80%)</td></tr>
+<tr><td>Piso do projeto</td><td><code>uv run python scripts/check_constraints.py src tests</code></td><td>{html.escape(verif['constraints_status'])} ({html.escape(verif['constraints_files'])} arquivos)</td></tr>
+<tr><td>Dependências</td><td><code>uv run pip-audit</code></td><td>{html.escape(verif['pip_audit_status'])}</td></tr>
 </tbody></table>
-<p>Todo run grava <code>run_manifest.json</code> com git SHA, SHA-256 do painel, seed,
-modelos, folds e (desde a v1.9.0) o status do G4.</p>
+<p>Todo run grava <code>run_manifest.json</code> com git SHA (<code>{html.escape(str(manifest.get('git_sha', sha)))}</code>),
+SHA-256 do painel, seed, modelos, folds, <code>eval_max_week</code> e status do G4.</p>
 </div>
 
 <!-- CAPÍTULO 3 -->
 <div class="chapter">
 <h2><span class="num">3.</span> Origem e rastreabilidade das bases</h2>
-<p>Todo número deste relatório deriva de arquivos versionados por <i>cache key</i> e manifesto de
-execução. O inventário abaixo é lido diretamente do disco; nenhuma linha foi sintetizada.</p>
+<p>Todo número deste relatório deriva de artefatos imutáveis e versionados em disco, com separação
+estrita entre o painel histórico (<code>rs_modeling_panel_v3.parquet</code>, <code>ano_epi &lt;= 2024</code>)
+e o painel de transição 2025 (<code>rs_modeling_panel_v3_2025.parquet</code>, <code>ano_epi &lt;= 2025</code>),
+sem jamais ler arquivos ou linhas de 2026. {html.escape(f03_note)}</p>
 
-<h3>3.1 Inventário em disco (maiores arquivos)</h3>
-{table(["Arquivo", "Linhas", "Colunas", "MB"], inv_rows, "small")}
+<h3>3.1 Inventário em disco (maiores artefatos Parquet — zero PII, zero 2026)</h3>
+{table(["Arquivo", "Linhas", "Colunas", "Nulos totais", "MB", "Conformidade LGPD"], inv_rows, "small")}
 
 <h3>3.2 Catálogo de fontes</h3>
 {src_tbl}
 
-<div class="box insight"><b>Rastreabilidade:</b> cada parquet em <code>data/raw</code> tem um
-<code>.manifest.json</code> com consulta, data de execução, linhas retornadas e supressões LGPD.
-É possível reprocessar sem depender de acesso vivo às APIs.</div>
+<div class="box insight"><b>Rastreabilidade e LGPD (ADR-0005 Opção B):</b> os microdados brutos
+<code>INFLUD*.parquet</code> foram integralmente removidos após a geração dos agregados regionais
+SIVEP-Gripe (<code>srag_uti_region_week.parquet</code> e <code>srag_non_uti_region_week_vintage.parquet</code>)
+com calendário ISO consistente e supressão <code>n &lt; 5</code>. As séries semanais de demanda nos
+painéis internos preservam contagens exatas para integridade estatística, enquanto toda saída
+publicada aplica supressão <code>n &lt; 5</code>.</div>
 </div>
 
 <!-- CAPÍTULO 4 -->
 <div class="chapter">
-<h2><span class="num">4.</span> Resultados ex-ante vs. observado e auditorias</h2>
-<p>A unidade operacional é <b>leitos ocupados por dia</b> (diárias semanais ÷ 7). As trajetórias
-abaixo são previsões genuinamente ex-ante: cada semana-alvo usa apenas informação disponível duas
-semanas antes.</p>
+<h2><span class="num">4.</span> Resultados ex-ante vs. observado, contrafactuais e auditorias</h2>
+<p>A unidade operacional é <b>leitos ocupados por dia</b> (diárias semanais ÷ 7 pela Lei de Little),
+comparada diretamente à capacidade real SUS CNES. As trajetórias abaixo são previsões genuinamente
+<i>ex-ante</i> (<code>h=2</code>) extraídas de <code>{html.escape(run_id)}/predictions.parquet</code>.</p>
 
-<figure class="fig">{b64img(data['figs']['trajectory'], 'Previsto vs observado 2024')}
-<figcaption><b>Fig. 4</b> — Regiões-âncora em 2024: previsto P50 com banda P10–P90, observado e
-capacidade SUS. A banda cobre a maior parte da trajetória; o desalinhamento visível é de <b>fase</b>,
-não de nível.</figcaption></figure>
+<figure class="fig">{b64img(data['figs']['trajectory'], 'Previsto vs observado vs BSTS 2024')}
+<figcaption><b>Fig. 5</b> — Regiões-âncora em 2024: previsto P50 com banda P10–P90, observado SIH,
+contrafactual pré-choque <code>BSTS</code> (sem enchente) e capacidade SUS CNES.</figcaption></figure>
 
-<h3>4.1 Janela da enchente de 2024 — {html.escape(anchor)}</h3>
-{table(["Semana", "Chuva montante (mm)", "P50 (leitos/dia)", "P90", "Observado", "Erro", "Na banda"], week_rows, "small")}
+{''.join(anchor_blocks)}
 
-<h3>4.2 Higiene e coerência física</h3>
+<h3>4.2 Ranking estadual na janela da enchente (2024 W15–24 vs. base W1–14)</h3>
+{rank_tbl}
+
+<h3>4.3 Onda 2 (Leptospirose), demanda respiratória e SRAG não-UTI vintage (2024 W15–28)</h3>
+<p>Contagens publicadas abaixo respeitam a fronteira LGPD <code>n &lt; 5</code> (células entre 1 e 4
+exibidas como <code>&lt;5 (sup.)</code>). O agregado <code>srag_non_uti_region_week_vintage.parquet</code>
+preserva o corte retroativo <code>DT_DIGITA &lt;= t₀</code> para os experimentos <code>H2/H3</code> da Onda 2.</p>
+{w2_tbl}
+
+<h3>4.4 Simulações contrafactuais (BSTS + SimPy h=2 vs. h=0) e catraca Champion–Challenger</h3>
+{sim_tbl}
+<p>Comparativo consolidado 6-fold histórico (<code>2019–2024</code>) vs. 7-fold oficial (<code>2019–2025 ≤44</code>):</p>
+{comp_tbl}
+
+<h3>4.5 Higiene e coerência física (2024 vs. 2025)</h3>
 <figure class="fig">{b64img(data['figs']['hygiene'], 'Scorecard de higiene')}
-<figcaption><b>Fig. 6</b> — Distância de cada gate ao seu limite. G1 e G3 excedem o limite; G4 fica
-abaixo. O diagnóstico mostrou que G1 é colinearidade estrutural de estáticas e G4 é sazonalidade —
-apenas G3 reflete um problema de dado.</figcaption></figure>
+<figcaption><b>Fig. 7</b> — Distância de G1, G3 e G4 ao limite FAIL. Apenas G3 reflete dívida de
+cadastro CNES; G1 é colinearidade estrutural de estáticas e G4 em 2025 ({pt(float(gates25['G4']['observed_value']), 1)}%) motiva o
+truncamento em semana ≤44.</figcaption></figure>
 
 <figure class="fig">{b64img(data['figs']['capacity'], 'Violações de capacidade')}
-<figcaption><b>Fig. 5</b> — Semanas-região com ocupação acima de 130% da capacidade. O pico de 2021
-(728) cai para 296 quando se contam todos os leitos existentes: subcontagem CNES, não superlotação.</figcaption></figure>
+<figcaption><b>Fig. 6</b> — Semanas-região com ocupação &gt; 130% da capacidade CNES computadas
+dinamicamente sobre <code>rs_modeling_panel_v3_2025.parquet</code> (2020–2024 completos e 2025* ≤44).</figcaption></figure>
 
-<figure class="fig">{b64img(data['figs']['phase'], 'Erro de fase')}
-<figcaption><b>Fig. 7</b> — Erro absoluto de fase do pico. Aqui o campeão é <i>pior</i> que a
-persistência: antecipar o pico exige informação que o painel atual não contém.</figcaption></figure>
+<figure class="fig">{b64img(data['figs']['phase'], 'Erro de fase e xcorr_lag')}
+<figcaption><b>Fig. 8</b> — Erro de fase do pico (<code>peak_abs_median</code>) e defasagem de
+correlação cruzada (<code>xcorr_lag</code>). Antecipar o pico requer indicador líder viral ou detector
+de aceleração (Onda 2).</figcaption></figure>
 
-<h3>4.3 Avaliação 2025 (provisória)</h3>
-<p>Com o default promovido (ADR-0011), <b>2025 é o ano de avaliação</b> e <b>2026 o holdout</b>.
-O OOF hidrológico foi regenerado para 2025 e o ano foi avaliado (treino ≤2023,
-calibração 2024). Como o SIH de 2025 está <b>censurado à direita</b> (G4 = 37,9%),
-a avaliação oficial usa <b>semana ≤ 44</b>.</p>
-{table(["Alvo", "MASE", "Cobertura", "ΔR²", "Sinal", "Fase (sem.)"], [
-    ["UTI adulto", pt(s25["uti_adulto"]["mase_median"], 3), pt(s25["uti_adulto"]["coverage_median"], 3), pt(s25["uti_adulto"]["delta_r2_median"], 3), pt(s25["uti_adulto"]["sign_hit_median"], 3), pt(s25["uti_adulto"]["peak_abs_median"], 1)],
-    ["Clínico", pt(s25["clinico"]["mase_median"], 3), pt(s25["clinico"]["coverage_median"], 3), pt(s25["clinico"]["delta_r2_median"], 3), pt(s25["clinico"]["sign_hit_median"], 3), pt(s25["clinico"]["peak_abs_median"], 1)],
-    ["Respiratório", pt(s25["respiratorio"]["mase_median"], 3), pt(s25["respiratorio"]["coverage_median"], 3), pt(s25["respiratorio"]["delta_r2_median"], 3), pt(s25["respiratorio"]["sign_hit_median"], 3), pt(s25["respiratorio"]["peak_abs_median"], 1)],
-], "small")}
-<div class="box alert"><b>2025 é provisório.</b> O G4 de 37,9% indica que o SIH não
-fechou o ano; a promoção do default (2025 avaliação / 2026 holdout) fica condicionada
-a G4 ≤ 10%. O nowcast Chain-Ladder da cauda foi testado e <b>não aprovado</b>: corrige
-internações, não diárias.</div>
+<h3>4.6 Avaliação 2025 provisória (semana ≤ 44)</h3>
+<p>Com <code>G4 = {pt(g4_obs_pct, 1)}%</code> (&gt; 10%), a avaliação de 2025 permanece <b>provisória</b>
+com corte programático exclusivo em <code>semana_epi &lt;= 44</code> (sem truncar 2019–2024):</p>
+{table(["Alvo", "MASE med.", "MASE pooled", "Cobertura", "ΔR²", "Fase (sem.)", "xcorr_lag", "Event MAE"], f25_rows, "small")}
 
-<div class="box insight"><b>Diagnóstico da pandemia:</b> 2020–2021 não são ruído. A ocupação de UTI
-no estado foi 1,32× (2020) e 1,83× (2021) o nível de 2019; a mediana regional do choque foi 2,03×.
-A correlação entre o erro regional e o déficit de capacidade CNES é ≈0 (Spearman −0,035) — o problema
-é <b>regime novo</b>, não viés de capacidade.</div>
-
-<div class="box alert"><b>O que a régua já descartou:</b> ENSO (RONI/BOM/SOI), temperatura, modelagem
-do delta, nova classe neural e duas correções de capacidade. Nenhuma melhorou o erro de fase. O padrão
-é consistente: falta <i>informação</i>, não arquitetura.</div>
+<div class="box insight"><b>Diagnóstico da pandemia:</b> a ocupação estadual de UTI em 2020 foi
+{pt(pandemic['ratio_2020'], 2)}× e em 2021 atingiu {pt(pandemic['ratio_2021'], 2)}× o nível de 2019
+(mediana regional {pt(pandemic['median_region_2021'], 2)}×). O <code>AgACI</code> elevou a
+cobertura 6-fold em relação ao conformal estático em todos os alvos (ex.: UTI adulto
+{pt(float(s6[('uti_adulto', 'gbdt_conformal')]['coverage_median']) * 100, 1)}% → {pt(cov6['uti_adulto'] * 100, 1)}%).</div>
 </div>
 
 <!-- CAPÍTULO 5 -->
@@ -881,74 +1681,68 @@ do delta, nova classe neural e duas correções de capacidade. Nenhuma melhorou 
 <div class="flow">
   <div>Ingestão<br><small>SIH, CNES, IBGE</small></div>
   <div>Física/ENSO<br><small>chuva, API, ONI</small></div>
-  <div>Hidrologia<br><small>montante multi-hop</small></div>
+  <div>Hidrologia<br><small>F03 OOF causal</small></div>
   <div>Demanda<br><small>GBDT + AgACI</small></div>
-  <div>Prontidão<br><small>contingência, LOS</small></div>
-  <div>Auditoria<br><small>régua, gates, dossiê</small></div>
+  <div>Prontidão<br><small>SimPy, Pareto</small></div>
+  <div>Auditoria<br><small>régua, gates, PDF</small></div>
 </div>
 
-<h3>5.1 Decisões arquiteturais</h3>
+<h3>5.1 Decisões arquiteturais ({len(data['adrs'])} ADRs)</h3>
 {adr_tbl}
 
 <h3>5.2 Stack e verificação mecânica</h3>
 {stack_tbl}
-<p><span class="badge">ruff ✓</span><span class="badge">mypy ✓</span><span class="badge">236 testes ✓</span>
-<span class="badge">cobertura 84% ✓</span><span class="badge">pip-audit ✓</span>
-<span class="badge bad">G1 FAIL</span><span class="badge bad">G3 FAIL</span><span class="badge bad">G4 WARN</span></p>
+<p><span class="badge">ruff: {html.escape(verif['ruff_status'])} ✓</span>
+<span class="badge">mypy: {html.escape(verif['mypy_status'])} ({html.escape(verif['mypy_files'])}) ✓</span>
+<span class="badge">{html.escape(verif['pytest_passed'])} testes ✓</span>
+<span class="badge">cobertura {html.escape(verif['coverage_pct'])}% ✓</span>
+<span class="badge">{html.escape(verif['pip_audit_status'])} ✓</span>
+<span class="badge bad">G1 {gates25['G1']['status']}</span>
+<span class="badge bad">G3 {gates25['G3']['status']}</span>
+<span class="badge bad">{html.escape(g4_2025_badge)}</span></p>
 </div>
 
 <!-- CAPÍTULO 6 -->
 <div class="chapter">
-<h2><span class="num">6.</span> Limitações, contornos e novos métodos</h2>
-<p>Esta seção é o núcleo do relatório: o que sabemos que não funciona, por quê, e o que fazer a
-respeito sem prometer o que os dados não sustentam.</p>
+<h2><span class="num">6.</span> Limitações, contornos e agenda pós-baseline</h2>
+<p>Esta seção consolida o que a régua já rejeitou, o estado das pendências de dados e as hipóteses
+pré-registradas para as Ondas 2 e 3 sem prometer desempenho além do que os dados sustentam.</p>
 
 <h3>6.1 Limitações e contornos</h3>
 {lim_tbl}
 
-<div class="box insight"><b>Contorno de maior alavancagem:</b> SIVEP-Gripe (SRAG viral) e, na
-ausência dele, nowcasting por wastewater. É o único caminho identificado que ataca o erro de fase;
-todos os outros experimentos falharam nesse eixo.</div>
-
-<div class="box insight"><b>Gate secundário (novo):</b> um challenger que vence no MASE mas tem
-ΔR² abaixo de <b>0,20</b> — e não supera o campeão nesse eixo — não é promovido. Isso impede que
-“copiar melhor a âncora” seja confundido com previsão. O campeão atual (UTI, ΔR² = 0,078) é
-explicitamente rotulado como <b>nowcast</b>, não como modelo preditivo.</div>
+<div class="box insight"><b>Gate secundário ΔR² (0,20):</b> um challenger que vence apenas no MASE
+sem atingir <code>ΔR² &gt;= 0,20</code> (e sem superar o campeão nesse eixo) não é promovido como
+modelo preditivo de mudança. O campeão atual (<code>{CHAMPION}</code>, ΔR² UTI =
+{pt(delta7['uti_adulto'], 3)}) é classificado explicitamente como <b>nowcast calibrado</b>.</div>
 
 <h3>6.2 Experimentos rejeitados (trilha de auditoria)</h3>
 {rej_tbl}
 
-<h3>6.3 Pendências de acesso a dados</h3>
+<h3>6.3 Pendências de acesso e evolução de bases</h3>
 {pend_tbl}
 
-<h3>6.4 Teto de ganho das bases pandêmicas (oráculo)</h3>
-<p>Simulação de limite superior: se houvesse um indicador perfeito de nível regional (vazamento
-proposital), quanto o MASE melhoraria? É o teto que justifica ou não investir em ETL.</p>
-{oracle_tbl}
-<p>Mesmo com o oráculo regional, a mediana do campeão iria de 0,943 para ~0,939 (−0,4%): as folds
-pandêmicas são 2 de 6 e o erro residual domina. Conclusão: as bases do período valem por
-<b>robustez e interpretabilidade</b>, não por acurácia — piloto SRAG com critério de parada de 5%.</p>
-
-<h3>6.5 Novos métodos a explorar</h3>
+<h3>6.4 Novos métodos e hipóteses pré-registradas (Ondas 2 e 3 / V2)</h3>
 {new_cards}
 
-<div class="box ok"><b>Conclusão geral:</b> o sistema é um <b>nowcast calibrado de duas semanas</b>.
-Em UTI, ele reproduz a âncora (ΔR² = 0,078) com intervalos quase nominais; em clínico e respiratório
-há habilidade real, ainda que modesta. A fronteira atual não é de modelagem: é de <b>dado de
-vigilância viral</b>. Enquanto ele não chega, o produto defensável é a incerteza explícita sobre o
-curto prazo — nunca uma recomendação clínica ou operacional ao vivo.</div>
+<div class="box ok"><b>Conclusão geral:</b> a linha de base saneada <code>{html.escape(run_id)}</code>
+consolida a arquitetura V1 livre dos vazamentos auditados (<code>M1–M12</code>, <code>D1–D5</code>),
+com holdout <b>2026 lacrado</b>, 2025 provisório truncado em <code>semana &lt;= 44</code> e
+conformidade LGPD estrita. O sistema entrega um <b>nowcast calibrado de duas semanas</b> com
+cobertura ≥ 80% em todos os 4 alvos e 0 violações monotônicas — exclusivamente para pesquisa
+metodológica, jamais para decisão clínica ou operacional ao vivo.</div>
 
-<p style="margin-top:14px;font-size:8pt;color:#5a6b7a">Reprodutibilidade: <code>uv run --no-sync python
-scripts/build_relatorio_tecnico.py</code> · dados em <code>reports/runs/v17_champion</code>,
-<code>reports/hygiene/rs_v3_2024.json</code> e
-<code>reports/runs/rs_v1_3_benchmark_2024/predictions.parquet</code>.</p>
+<p style="margin-top:12px;font-size:7.8pt;color:#5a6b7a">Reprodutibilidade:
+<code>uv run --no-sync --with pypdf --with reportlab python scripts/build_relatorio_tecnico.py</code> ·
+run <code>{html.escape(str(data['run_dir_rel']))}</code> · higiene 2024/2025 em
+<code>reports/hygiene/rs_v3_{{2024,2025}}.json</code>.</p>
 </div>
 
 </body></html>"""
 
 
 # --------------------------------------------------------------------------- #
-# Render
+# Render & CLI
 # --------------------------------------------------------------------------- #
 def render_pdf(html_path: Path, pdf_path: Path) -> None:
     subprocess.run(
@@ -967,7 +1761,7 @@ def render_pdf(html_path: Path, pdf_path: Path) -> None:
     )
 
 
-def stamp_footer(pdf_path: Path) -> None:
+def stamp_footer(pdf_path: Path, version: str) -> None:
     try:
         from pypdf import PdfReader, PdfWriter
         from reportlab.lib.pagesizes import A4
@@ -983,7 +1777,7 @@ def stamp_footer(pdf_path: Path) -> None:
         c = canvas.Canvas(buf, pagesize=A4)
         c.setFont("Helvetica", 6.8)
         c.setFillColorRGB(0.35, 0.42, 0.5)
-        c.drawString(40, 22, f"Previsão de Leitos — Relatório Técnico {VERSION}")
+        c.drawString(40, 22, f"Previsão de Leitos — Relatório Técnico {version}")
         c.drawCentredString(A4[0] / 2, 22, f"Página {i} de {total}")
         c.setFillColorRGB(0.65, 0.2, 0.0)
         c.drawRightString(A4[0] - 40, 22, "Not for patient care or live clinical use")
@@ -995,53 +1789,191 @@ def stamp_footer(pdf_path: Path) -> None:
         writer.write(fh)
 
 
-def main() -> int:
+def _load_state_ranking(panel_2024: pl.DataFrame) -> list[dict[str, Any]]:
+    clean = filter_provisional_panel(panel_2024)
+    w_base = (
+        clean.filter((pl.col("ano_epi") == 2024) & (pl.col("semana_epi").is_between(1, 14)))
+        .group_by("nome_regiao_saude")
+        .agg((pl.col("uti_adulto_diarias").mean() / 7.0).alias("base_beds"))
+        .filter(pl.col("base_beds") > 0.0)
+    )
+    w_flood = (
+        clean.filter((pl.col("ano_epi") == 2024) & (pl.col("semana_epi").is_between(15, 24)))
+        .group_by("nome_regiao_saude")
+        .agg(
+            (pl.col("uti_adulto_diarias").mean() / 7.0).alias("flood_beds"),
+            pl.col("chuva_montante_multihop").sum().alias("rain_sum"),
+        )
+    )
+    rank = (
+        w_flood.join(w_base, on="nome_regiao_saude", how="inner")
+        .with_columns(
+            (100.0 * (pl.col("flood_beds") - pl.col("base_beds")) / pl.col("base_beds")).alias(
+                "delta_pct"
+            )
+        )
+        .sort("delta_pct", descending=True)
+        .head(8)
+    )
+    return list(rank.iter_rows(named=True))
+
+
+def _load_wave2_rows(panel_2024: pl.DataFrame, srag_vintage_path: Path) -> list[dict[str, Any]]:
+    clean = filter_provisional_panel(panel_2024)
+    w2 = (
+        clean.filter((pl.col("ano_epi") == 2024) & (pl.col("semana_epi").is_between(15, 28)))
+        .group_by("semana_epi")
+        .agg(
+            pl.col("leptospirose_internacoes").sum().alias("lepto"),
+            pl.col("respiratorio_pacientes_dia").sum().alias("resp_pd"),
+            pl.col("chuva_montante_multihop").mean().alias("rain_mean"),
+        )
+        .sort("semana_epi")
+    )
+    if srag_vintage_path.exists():
+        assert_no_2026_path(srag_vintage_path)
+        srag = pl.read_parquet(srag_vintage_path)
+        assert_no_2026_frame(srag, context="srag_non_uti_region_week_vintage.parquet")
+        s24 = (
+            srag.filter((pl.col("ano_epi") == 2024) & (pl.col("semana_epi").is_between(15, 28)))
+            .group_by("semana_epi")
+            .agg(pl.col("srag_non_uti_final").sum().alias("srag_non_uti"))
+        )
+        w2 = w2.join(s24, on="semana_epi", how="left").sort("semana_epi")
+    else:
+        w2 = w2.with_columns(pl.lit(0).alias("srag_non_uti"))
+    return list(w2.iter_rows(named=True))
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Gera Relatório Técnico-Científico PDF.")
+    parser.add_argument("--run-dir", type=Path, default=Path("reports/runs/v20_clean_baseline"))
+    parser.add_argument(
+        "--panel-2024", type=Path, default=Path("data/processed/rs_modeling_panel_v3.parquet")
+    )
+    parser.add_argument(
+        "--panel-2025", type=Path, default=Path("data/processed/rs_modeling_panel_v3_2025.parquet")
+    )
+    parser.add_argument(
+        "--hygiene-2024", type=Path, default=Path("reports/hygiene/rs_v3_2024.json")
+    )
+    parser.add_argument(
+        "--hygiene-2025", type=Path, default=Path("reports/hygiene/rs_v3_2025.json")
+    )
+    parser.add_argument("--audit-dir", type=Path, default=Path("reports/audit"))
+    parser.add_argument(
+        "--output-dir", type=Path, default=Path("docs/RELEASES/v2.0.0-relatorio-tecnico")
+    )
+    parser.add_argument("--html-out", type=Path, default=Path("reports/relatorios"))
+    parser.add_argument("--version", type=str, default=None)
+    parser.add_argument("--skip-pdf", action="store_true")
+    return parser.parse_args(argv)
+
+
+def _resolve(root: Path, path: Path) -> Path:
+    return path if path.is_absolute() else root / path
+
+
+def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     from previsao_leitos.audit.pending_items import PENDING_ITEMS
 
-    OUT.mkdir(parents=True, exist_ok=True)
-    FIG.mkdir(parents=True, exist_ok=True)
+    args = parse_args(argv)
+    raw_ver = args.version or read_project_version(root)
+    version = raw_ver if raw_ver.startswith("v") else f"v{raw_ver}"
+
+    run_dir = _resolve(root, args.run_dir)
+    panel_2024_path = _resolve(root, args.panel_2024)
+    panel_2025_path = _resolve(root, args.panel_2025)
+    hyg24_path = _resolve(root, args.hygiene_2024)
+    hyg25_path = _resolve(root, args.hygiene_2025)
+    audit_dir = _resolve(root, args.audit_dir)
+    out_dir = _resolve(root, args.output_dir)
+    fig_dir = out_dir / "figures"
+    html_out = _resolve(root, args.html_out)
+
+    for p in (panel_2024_path, panel_2025_path, run_dir):
+        assert_no_2026_path(p)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fig_dir.mkdir(parents=True, exist_ok=True)
     _style()
 
-    summary = load_summary()
-    folds = load_folds()
-    hygiene = load_hygiene()
-    panel = pl.read_parquet(ROOT / "data/processed/rs_modeling_panel_v3.parquet")
-    preds = _predictions()
+    summary = load_summary(run_dir)
+    folds = load_folds(run_dir)
+    per_year = load_per_year(run_dir)
+    manifest = load_run_manifest(run_dir)
+    hygiene_2024 = load_hygiene(hyg24_path)
+    hygiene_2025 = load_hygiene(hyg25_path)
+    verification = load_verification_metrics(audit_dir)
+
+    panel_2024 = filter_provisional_panel(pl.read_parquet(panel_2024_path))
+    panel_2025 = filter_provisional_panel(pl.read_parquet(panel_2025_path), max_2025_week=44)
+    preds = load_predictions_2024(run_dir)
+    anchors = anchor_entities(preds)
+
+    cf_df, sim_rows = compute_counterfactuals_2024(
+        panel_2024, preds, anchors, seed=int(manifest.get("seed", 42))
+    )
+    cap_rows = compute_capacity_contradictions(panel_2025)
 
     figs = {
-        "mase": fig_mase(summary),
-        "coverage": fig_coverage(summary),
-        "folds": fig_folds(folds),
-        "trajectory": fig_trajectory(preds, panel),
-        "capacity": fig_capacity(),
-        "hygiene": fig_hygiene(hygiene),
-        "phase": fig_phase(summary),
-        "skill": fig_delta_skill(summary),
+        "mase": fig_mase(summary, fig_dir),
+        "coverage": fig_coverage(summary, fig_dir),
+        "folds": fig_folds(folds, fig_dir),
+        "per_year": fig_per_year_heatmap(per_year, fig_dir),
+        "trajectory": fig_trajectory(preds, panel_2024, cf_df, fig_dir),
+        "capacity": fig_capacity(cap_rows, fig_dir),
+        "hygiene": fig_hygiene(hygiene_2024, hygiene_2025, fig_dir),
+        "phase": fig_phase(summary, fig_dir),
+        "skill": fig_delta_skill(summary, fig_dir),
     }
 
-    data = {
+    gen_date = str(manifest.get("generated_at_utc", ""))[:10] or date.today().isoformat()
+    srag_vintage_path = root / "data/processed/srag_non_uti_region_week_vintage.parquet"
+    run_dir_rel = run_dir.relative_to(root) if run_dir.is_relative_to(root) else run_dir
+
+    data: dict[str, Any] = {
+        "version": version,
+        "today": gen_date,
+        "run_id": manifest.get("run_id", run_dir.name),
+        "run_dir_rel": run_dir_rel,
+        "manifest": manifest,
         "summary": summary,
-        "hygiene": hygiene,
-        "summary_2025": load_2025(),
+        "summary_6fold": summarize_folds_subset(folds, max_eval_year=2024),
+        "summary_2025": summarize_folds_subset(folds, exact_eval_year=2025),
+        "hygiene_2024": hygiene_2024,
+        "hygiene_2025": hygiene_2025,
+        "verification": verification,
+        "oof_reports": load_oof_reports(root),
         "preds": preds,
-        "panel": panel,
-        "inventory": inventory(),
-        "adrs": adr_rows(),
+        "panel": panel_2024,
+        "cf_df": cf_df,
+        "sim_rows": sim_rows,
+        "state_ranking": _load_state_ranking(panel_2024),
+        "wave2_rows": _load_wave2_rows(panel_2024, srag_vintage_path),
+        "pandemic": compute_pandemic_stats(panel_2024),
+        "inventory": inventory(root),
+        "adrs": adr_rows(root),
         "pending": PENDING_ITEMS,
         "figs": figs,
-        "sha": _git_sha(),
+        "sha": manifest.get("git_sha") or _git_sha(root),
     }
 
-    HTML_OUT.mkdir(parents=True, exist_ok=True)
-    html_path = HTML_OUT / "relatorio_tecnico.html"
-    pdf_path = OUT / f"Relatorio_Tecnico_Previsao_de_Leitos_{VERSION.replace('.', '_')}.pdf"
-    html_path.write_text(build_html(data), encoding="utf-8")
-    render_pdf(html_path, pdf_path)
-    stamp_footer(pdf_path)
+    html_text = build_html(data)
+    validate_generated_html(html_text)
 
-    size_kb = pdf_path.stat().st_size / 1024
+    html_out.mkdir(parents=True, exist_ok=True)
+    html_path = html_out / "relatorio_tecnico.html"
+    pdf_path = out_dir / f"Relatorio_Tecnico_Previsao_de_Leitos_{version.replace('.', '_')}.pdf"
+    html_path.write_text(html_text, encoding="utf-8")
+
+    if not args.skip_pdf:
+        render_pdf(html_path, pdf_path)
+        stamp_footer(pdf_path, version)
+        size_kb = pdf_path.stat().st_size / 1024
+        print(f"PDF : {pdf_path} ({size_kb:.0f} KB)")
+
     print(f"HTML: {html_path}")
-    print(f"PDF : {pdf_path} ({size_kb:.0f} KB)")
     return 0
 
 

@@ -19,6 +19,7 @@ import polars as pl
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from previsao_leitos.cli.main import _resolve_panel_path
 from previsao_leitos.demand.modeling import PROVISIONAL_2025_MAX_WEEK
 from previsao_leitos.demand.surge_timing import (
     SurgeTimingModel,
@@ -98,7 +99,7 @@ def run_surge_timing_eval(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Modelo de timing de surto (B3).")
     parser.add_argument("--target", default="uti_adulto")
-    parser.add_argument("--panel", default="data/processed/rs_modeling_panel_v3.parquet")
+    parser.add_argument("--panel", default=None)
     parser.add_argument("--train-end", type=int, default=2023)
     parser.add_argument("--eval-year", type=int, default=2024)
     parser.add_argument("--eval-max-week", type=int, default=None)
@@ -107,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default="surge_timing")
     args = parser.parse_args(argv)
 
-    panel = pl.read_parquet(args.panel)
+    panel_path = _resolve_panel_path(args.panel, (args.eval_year,))
+    panel = pl.read_parquet(panel_path)
     try:
         pred, summary = run_surge_timing_eval(
             panel,

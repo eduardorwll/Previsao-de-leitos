@@ -1,6 +1,6 @@
 # Possibilidades de Melhoria — Inventário Completo
 
-**Data:** 2026-11-28 · **Escopo:** V1 (RS) → V2 (Brasil) · **Fronteira:** pesquisa aberta
+**Data:** 2026-11-30 · **Escopo:** V1 (RS, `v20_clean_baseline`) → V2 (Brasil) · **Fronteira:** pesquisa aberta
 *Not for patient care or live clinical use.*
 
 Este documento lista **todas** as possibilidades de melhoria identificadas, organizadas
@@ -13,12 +13,12 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 
 | # | Possibilidade | Por quê (evidência) | Ganho | Custo | Risco | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| A1 | SIVEP-Gripe/SRAG (internações UTI por vírus) | Único sinal causal não testado; oráculo limita MASE a ~−0,4% | **Baixo–Médio (MASE)** · Médio (fase/eventos) | Médio | Lag; viral ≈1,5% da UTI | **Aberto (microdados); piloto viável** |
+| A1 | SIVEP-Gripe/SRAG (UTI e não-UTI) | F43 rejeitada como feature direta; agregados `srag_uti` e `srag_non_uti_vintage` (`n < 5`) extraídos; brutos `INFLUD*.parquet` expurgados | **Baixo–Médio (MASE)** · Médio (fase/eventos) | Médio | Lag (~9d) | **F43 rejeitada; `H2`/`H3` pré-registrados na Onda 2** |
 | A2 | Wastewater (SARS-CoV-2/influenza) | Alternativa ao SRAG; granularidade ≠ região de saúde | **Baixo–Médio (MASE)** · Médio (fase) | Médio | Sem CSV aberto; contato CEVS/UFRGS/Feevale | **Humano; adiar/descartar** |
-| A3 | SINAN leptospirose (onda 2) | Pressiona UTI D+7–30 pós-enchente | Médio | Médio | Subnotificação | Pendente |
+| A3 | SINAN leptospirose (onda 2) | Pressiona UTI D+7–30 pós-enchente | Médio | Médio | Subnotificação | Bloqueado no ambiente (F46 / A16) |
 | A4 | Ocupação UTI COVID (2020–22) | Robustez a regime (oráculo −0,4% MASE) | Baixo | Baixo | Só histórico | Opcional |
 | A5 | Vacinação COVID (SI-PNI) | Modificador de regime (onda) | Médio | Médio | Doses vs cobertura | Opcional |
-| A6 | Casos e-SUS Notifica | Incidência para nowcasting | Médio | Médio | Lag/duplicidade | Opcional |
+| A6 | Casos e-SUS Notifica / SG (A17) | Incidência para nowcasting | Médio | Médio | 403 nos SGL; sem histórico pré-2020 | **Encerrado (F45)** |
 | A7 | Mobilidade Google / stringência OxCGRT | Comportamento (2020–22) | Baixo | Baixo | Só pandemia | Não priorizar |
 | A8 | CNES habilitações COVID + vocabulário `categoria_leito` | Corrige G3 na fonte | Médio | Médio | Só 2020–22 | Pesquisa aberta |
 | A9 | Variantes (GISAID/Fiocruz) | Explica onda gama (2021) | Baixo | Baixo | Retrospectivo | Opcional |
@@ -35,9 +35,9 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | B1 | P50 stacking (campeão × delta-first) | F37b: MASE 0,9109 | Médio | Baixo | 2 folds piores | Rejeitado por margem |
 | B2 | Peso por volatilidade/regime (1 parâmetro) | F37b | Médio | Baixo | Overfit | Rejeitado por margem |
-| B3 | Modelo de timing do pico (classificador) | Fase 4,5–6,2 sem | Médio-alto | Médio | — | Não testado |
-| B4 | Multi-horizonte direto (h=1–6) | Erro cresce com h | Médio | Médio | — | Não testado |
-| B5 | Change-point / regime-switching | Pandemia é regime | Médio | Alto | Identificabilidade | Não testado |
+| B3 | Modelo de timing do pico (`SurgeTimingModel`) | Produtizado em F40 (precisão 0,92, recall 0,16) | Médio-alto | Médio | — | **Feito (F40) → `H2` (rótulo SRAG)** |
+| B4 | Multi-horizonte direto (h=1–6) | F39 rejeitado (`ΔR² ≈ 0,03` UTI) | Médio | Médio | — | **Rejeitado (F39)** |
+| B5 | Change-point / regime-switching | F39 B5 rejeitado; `BOCPD`/EWMA causal planejado (`H5`) | Médio | Alto | Identificabilidade | **F39 rejeitado → `H5` (Onda 2)** |
 | B6 | Nowcasting diferencial (Δ com exógenas) | Sinal exógeno clínico | Médio | Baixo | — | F36 |
 | B7 | Hierárquico/reconciliação (região ⊂ bacia) | Regiões pequenas | Médio | Médio | — | Bayes existe |
 | B8 | Quantile Regression Forests / mais árvores | Esgotado | Baixo | Baixo | — | Não |
@@ -102,29 +102,24 @@ Priorização executiva em [`IDEIAS-MELHORIA.md`](IDEIAS-MELHORIA.md).
 | # | Possibilidade | Status |
 | :--- | :--- | :--- |
 | G1 | TRIPOD+AI / PROBAST+AI / RECORD | Em parte |
-| G2 | LGPD (n < 5, zero PII) | Feito |
-| G3 | ADRs (0001–0010) | Feito |
+| G2 | LGPD (`n < 5` saídas/SRAG, zero PII, raw expurgado) | Feito (`ADR-0005` Opção B) |
+| G3 | ADRs (`0001`–`0012`) | Feito |
 | G4 | Auditoria externa (review independente) | Não |
 | G5 | Publicação/open-science (reprodutibilidade) | Em parte |
 
 ---
 
-## Síntese da reanálise (F44)
+## Síntese pós-Onda 1 (`v20_clean_baseline`)
 
-- **SRAG como feature falhou (F43), mas a base não está esgotada:** serve como **rótulo
-  de onda** e para **avaliação por evento** (B19/D11).
-- **Novo sinal precoce aberto:** **e-SUS SG (A17)** — mais precoce que o SRAG, com API.
-- **Onda 2:** **SINAN notificações (A16)** antecede as internações que o painel já usa.
-- **GEFS (A19)** pode ajudar o **modelo de enchente (F03)**, não a demanda.
-
-## Síntese
-
-- **Maior valor esperado entre as não testadas (magnitude incerta):** A1 (SIVEP/SRAG), que é
-  **aberto nos microdados** — piloto viável agora. O oráculo limita o ganho de MASE a ~−0,4% na
-  mediana; o ganho plausível está em **fase e eventos durante ondas epidêmicas**, não em acurácia
-  o ano todo (causa viral ≈1,5% da UTI). A2 (wastewater) exige intervenção humana e fica adiado.
-- **Ganho realista sem dado novo:** B3 (timing do pico) e D2/D3 (eventos + fase como
-  gates) — melhoram o resultado **operacional** relatado sem mudar o MASE.
-- **O que já se esgotou:** variantes de árvore (F32/F36/F37), ENSO, temperatura,
-  capacidade, remoção de features colineares (F38b) — todos rejeitados com evidência.
-- **Princípio orientador:** medir sucesso em ΔR², fase e eventos — não em MASE.
+- **SRAG como feature direta falhou (F43), mas segue na Onda 2:** os agregados regionais
+  (`srag_uti_region_week.parquet` e `srag_non_uti_region_week_vintage.parquet`, `n < 5`)
+  permanecem após o expurgo dos brutos `INFLUD*.parquet` para **H2** (rótulo de *onset*) e
+  **H3** (re-piloto não-UTI com corte `DT_DIGITA <= t₀`).
+- **e-SUS SG (A17) e SINAN leptospirose (A16):** encerrado em F45 (403 + sem histórico pré-2020) e
+  adiado em F46 (FTP/TABNET bloqueados), respectivamente.
+- **Frentes imediatas (Onda 2 pré-registrada):** `H4` (`Constrained Ridge` + `AgACI`), `H5`
+  (`BOCPD`/EWMA causal no `stacked_delta_agaci`), `H2` e `H3`; depois Onda 3 condicional (`H7`, `H8`, `H6`).
+- **O que já se esgotou:** variantes de GBDT sem líder (F32/F36/F37), ENSO RONI/BOM/SOI,
+  temperatura, dengue, remoção de estáticas colineares (F38b), F39 B4/B5, A12/A13 e F43 direto.
+- **Princípio orientador:** medir sucesso em `ΔR²`, fase (`peak_abs_weeks`, `xcorr_lag`),
+  cobertura (`>= 80%`) e `mase_pooled`/`event_mae`.

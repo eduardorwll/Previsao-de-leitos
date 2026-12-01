@@ -87,6 +87,39 @@ def _predict_logits(
     return np.concatenate(logits_all), np.concatenate(y_all)
 
 
+def _format_oof_audit_2024_line(
+    oof_out: pl.DataFrame, panel: pl.DataFrame, *, max_year: int
+) -> str:
+    """Formata a linha de auditoria de 2024 sem falhar quando --max-year < 2024."""
+    oof_24 = oof_out.filter(pl.col("ano_epi") == 2024)
+    if oof_24.is_empty():
+        return f"Audit 2024 | indisponível (--max-year={max_year} sem linhas em 2024)"
+    truth_24 = (
+        derive_causal_hydro_fold_targets(
+            panel.filter(pl.col("ano_epi") <= 2024),
+            fold_train_end_year=2022,
+        )
+        .filter(pl.col("ano_epi") == 2024)
+        .select(["nome_regiao_saude", "ano_epi", "semana_epi", "y_event_t2"])
+        .drop_nulls(subset=["y_event_t2"])
+    )
+    ev24 = oof_24.join(
+        truth_24, on=["nome_regiao_saude", "ano_epi", "semana_epi"], how="inner"
+    )
+    if ev24.is_empty():
+        return (
+            "Audit 2024 | indisponível "
+            f"(sem sobreposição com verdade 2024 em --max-year={max_year})"
+        )
+    y24 = ev24["y_event_t2"].to_numpy()
+    p24 = ev24["prob_enchente_f03_oof"].to_numpy()
+    return (
+        f"Audit 2024 | ROC-AUC={roc_auc_score(y24, p24):.4f} | "
+        f"ECE={expected_calibration_error(y24, p24):.4f} | "
+        f"BSS={brier_skill_score(y24, p24):+.4f}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Treina F03.1 HydroFiLM-ENSO (GPU/CPU) no RS.")
     parser.add_argument("--device", choices=("auto", "cpu", "rocm", "cuda"), default="auto")
@@ -209,20 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         meta_path = output_oof.with_suffix(".report.json")
         meta_path.write_text(json.dumps(oof_rep.__dict__, indent=2), encoding="utf-8")
 
-        truth_24 = (
-            derive_causal_hydro_fold_targets(
-                panel.filter(pl.col("ano_epi") <= 2024),
-                fold_train_end_year=2022,
-            )
-            .filter(pl.col("ano_epi") == 2024)
-            .select(["nome_regiao_saude", "ano_epi", "semana_epi", "y_event_t2"])
-            .drop_nulls(subset=["y_event_t2"])
-        )
-        ev24 = oof_out.filter(pl.col("ano_epi") == 2024).join(
-            truth_24, on=["nome_regiao_saude", "ano_epi", "semana_epi"], how="inner"
-        )
-        y24 = ev24["y_event_t2"].to_numpy()
-        p24 = ev24["prob_enchente_f03_oof"].to_numpy()
+        audit_line = _format_oof_audit_2024_line(oof_out, panel, max_year=args.max_year)
         print(
             f"=== F03.1 HydroFiLM-ENSO OOF Real "
             f"({oof_rep.n_folds} folds x {len(seeds)} seeds) ===\n"
@@ -230,9 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             f"Tempo: {oof_rep.elapsed_seconds:.1f}s | Pico VRAM: {oof_rep.peak_vram_mb:.1f} MB\n"
             f"Autograd fp32 (100% splits): {oof_rep.autograd_violation_rate * 100:.4f}% viol. | "
             f"corr(chuva, sev_oof): {oof_rep.corr_rain_severity:.4f}\n"
-            f"Audit 2024 | ROC-AUC={roc_auc_score(y24, p24):.4f} | "
-            f"ECE={expected_calibration_error(y24, p24):.4f} | "
-            f"BSS={brier_skill_score(y24, p24):+.4f}\n"
+            f"{audit_line}\n"
             f"Salvo em: {output_oof}"
         )
         return 0

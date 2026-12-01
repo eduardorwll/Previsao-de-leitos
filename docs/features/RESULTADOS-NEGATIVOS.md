@@ -1,10 +1,10 @@
 # Resultados Negativos e Higienização do Repositório
 
-> **Status:** Consolidado da higienização (v1.5) | **Fronteira:** *Not for patient care or live clinical use.*
+> **Status:** Consolidado pós-auditoria (`v2.0.0` / `v20_clean_baseline`) | **Fronteira:** *Not for patient care or live clinical use.*
 
 Este documento consolida **todos os experimentos rejeitados pela régua** e explica **o que foi
 removido** do código na higienização. O objetivo é manter só os **melhores métodos** (o campeão
-`gbdt_conformal` e o pipeline que o sustenta) e preservar a memória científica das hipóteses que
+`gbdt_agaci`, promovido via [ADR-0012](../adr/0012-promocao-gbdt-agaci.md), e o pipeline que o sustenta) e preservar a memória científica das hipóteses que
 não funcionaram.
 
 ## 1. Experimentos rejeitados (e removidos)
@@ -23,8 +23,8 @@ monotônicas.
 | **F28 — BOM Niño 3.4 semanal** | `bom_rnino` (lag 1 sem.) | `-0,27%` a `+0,63%` | ❌ | Redundante com ONI |
 | **F31 — Temperatura média** | `temp_media_sem_c` | `-0,18%` máx., fase `-0,45` sem. | ❌ | Redundante com harmônicos sazonais |
 | **F32 — Neural quantílico (MLP)** | MLP P10–P95 (pinball) | `+2,5%` a `+12,1%` (pior; pior que a persistência em UTI/clínico) | ❌ | Nova classe sem líder **não** quebra a persistência |
-| **F33-b — Capacidade `existente`** | `--capacity-basis existing` | `+0,56%` (UTI adulto) e `+1,14%` (UTI total) de MASE | ❌ | Corrige o G3 (−66% violações) mas piora a acurácia; candidato opt-in ([ADR-0009](adr/0009-capacidade-permanece-sus.md)) |
-| **F33-c — Fallback `capacity_median`** | `--capacity-fallback capacity_median` | MASE `−0,11%` (melhor) mas coverage `−0,0006` | ❌ | Melhora acurácia, falha critério de cobertura; candidato opt-in ([ADR-0010](adr/0010-fallback-capacidade-permanece-demand-mean.md)) |
+| **F33-b — Capacidade `existente`** | `--capacity-basis existing` | `+0,56%` (UTI adulto) e `+1,14%` (UTI total) de MASE | ❌ | Corrige o G3 (−66% violações) mas piora a acurácia; candidato opt-in ([ADR-0009](../adr/0009-capacidade-permanece-sus.md)) |
+| **F33-c — Fallback `capacity_median`** | `--capacity-fallback capacity_median` | MASE `−0,11%` (melhor) mas coverage `−0,0006` | ❌ | Melhora acurácia, falha critério de cobertura; candidato opt-in ([ADR-0010](../adr/0010-fallback-capacidade-permanece-demand-mean.md)) |
 | **F36 — Delta-first exógeno (clínico)** | `--models delta_first` | ΔR² 0,160 (vs 0,225) e MAE pior em 3/6 folds | ❌ | Substituir a âncora piora; sinal exógeno é complementar. Blend fixo (−3,1% MAE) piora 3 folds; próximo passo é stacking condicional ([36](36-delta-first-clinico.md)) |
 | **F37 — Stacking condicional** | `--models stacked_delta` | ΔR² 0,238 (< 0,25) e MAE pior em 3/6 folds | ❌ | Melhora mediana e folds pandêmicas, mas não uniformemente; empilhar só P50 com intervalos AgACI é o próximo passo ([37](37-stacking-condicional.md)) |
 | **F37b — Stacking com AgACI + gate de volatilidade** | `--models stacked_delta_agaci` | ΔR² 0,241 (< 0,25) e MAE pior em 2/6 folds | ❌ | MASE 0,9109 (−1,45%) e cobertura mantida, mas critério estrito falha por margem mínima ([38](38-analise-vif-g3-forense-b1b2.md)) |

@@ -118,3 +118,14 @@ Semanas 45–49 já estão em delay 8–12 (completas), fator 1,0.
 - **Promoção:** só com o SIH fechado (G4 ≤ 10%) e avaliação sem truncamento.
 - **Re-run:** basta repetir `backtest --folds 2025 --allow-holdout` quando os dados
   atualizarem; o manifesto sinaliza se o G4 ainda está FAIL.
+
+## 13. Consolidação Pós-Auditoria (Onda 1 — `ADR-0011` Opção A e `v20_clean_baseline`)
+
+- Em **2026-11-30**, a Emenda **Opção A** da [ADR-0011](../adr/0011-transicao-avaliacao-2025.md)
+  consolidou `SplitPolicy.holdout_year = 2026` no repositório (`panel_builder.py`, `cli/main.py`,
+  `build_rs_modeling_panel.py` e `hierarchical_bayes.py`), separou de forma imutável
+  `rs_modeling_panel_v3.parquet` (`ano_epi <= 2024`) de `rs_modeling_panel_v3_2025.parquet`
+  (`ano_epi <= 2025`), restringiu `--eval-max-week 44` exclusivamente ao ano `2025` e regenerou
+  o OOF causal F03 (`rs_f03_hydro_oof_v3_2025.parquet`, `15` folds, `0` violações `autograd`).
+- A linha de base limpa `reports/runs/v20_clean_baseline/` (`2019–2024` + `2025 <= 44`, `G4 = 37,95%`)
+  substitui as execuções ponte e `f46_final` como referência oficial de comparação para a Onda 2.

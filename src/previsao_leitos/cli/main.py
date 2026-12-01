@@ -734,6 +734,7 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
 
     fold_frames: list[pl.DataFrame] = []
     summary_frames: list[pl.DataFrame] = []
+    prediction_frames: list[pl.DataFrame] = []
     for spec in targets:
         result = run_rolling_backtest(
             panel,
@@ -751,6 +752,10 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
         )
         fold_frames.append(result.fold_metrics.with_columns(pl.lit(spec.key).alias("target")))
         summary_frames.append(result.summary.with_columns(pl.lit(spec.key).alias("target")))
+        if not result.predictions.is_empty():
+            prediction_frames.append(
+                result.predictions.with_columns(pl.lit(spec.key).alias("target"))
+            )
         target_dir = run_dir / spec.key if len(targets) > 1 else run_dir
         target_dir.mkdir(parents=True, exist_ok=True)
         if target_dir != run_dir:
@@ -772,6 +777,10 @@ def _cmd_backtest(args: argparse.Namespace) -> int:
     summary_all = pl.concat(summary_frames, how="diagonal_relaxed")
     folds_all.write_csv(run_dir / "backtest_folds.csv")
     summary_all.write_csv(run_dir / "backtest_summary.csv")
+    if prediction_frames:
+        pl.concat(prediction_frames, how="diagonal_relaxed").write_parquet(
+            run_dir / "predictions.parquet"
+        )
     per_year = (
         folds_all.filter(pl.col("status") == "ok")
         .select(

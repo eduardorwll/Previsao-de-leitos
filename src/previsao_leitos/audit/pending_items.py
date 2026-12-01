@@ -28,11 +28,16 @@ class PendingItem:
 PENDING_ITEMS: tuple[PendingItem, ...] = (
     PendingItem(
         title="SIVEP-Gripe (SRAG viral)",
-        status="solicitação enviada; aguardando resposta (perfil de leitor estadual)",
+        status=(
+            "dados abertos baixados e agregados (2019-2025 <= sem. 44); piloto F43 rejeitado como "
+            "feature direta; re-piloto H2/H3 não-UTI + corte vintage DT_DIGITA planejado na Onda 2"
+        ),
         note=(
-            "indicador líder da onda respiratória epidêmica (influenza/COVID/VSR); as colunas "
-            "srag_viral_confirmado/frac_srag_viral já são previstas no two_stage.py, mas estão "
-            "ausentes do painel — é a alavanca nº 1 para reduzir o erro de fase (4,3-7,4 sem.)."
+            "agregados regionais srag_uti_region_week.parquet e "
+            "srag_non_uti_region_week_vintage.parquet produzidos com supressão LGPD n < 5 e "
+            "calendário ISO, com microdados brutos INFLUD*.parquet removidos após agregação "
+            "(ADR-0005 Opção B); H2/H3 re-testam detecção de onset e SRAG não-UTI com corte "
+            "causal DT_DIGITA <= t_0 na Onda 2 para atacar o erro de fase (4,3-7,4 sem.)."
         ),
     ),
     PendingItem(

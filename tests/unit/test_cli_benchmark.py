@@ -245,6 +245,11 @@ def test_backtest_cli_writes_target_in_per_year_and_summary_metrics(tmp_path: Pa
     assert "target" in per_year.columns
     assert set(per_year["target"].to_list()) == {"uti_adulto", "clinico"}
     assert {"mase_pooled", "xcorr_lag", "event_mae"}.issubset(set(summary.columns))
+    assert (run_dir / "predictions.parquet").exists()
+    preds = pl.read_parquet(run_dir / "predictions.parquet")
+    assert "target" in preds.columns
+    assert set(preds["target"].to_list()) == {"uti_adulto", "clinico"}
+    assert int(preds["eval_year"].max()) <= 2025
 
 
 def test_resolve_panel_path_routes_2025_separately_from_2024() -> None:

@@ -2,107 +2,61 @@
 
 Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores ([Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)).
 
-## [1.3.0] — 2026-11-26
-
-Primeira release executável: um comando roda 13 modelos em 4 alvos, compara leitos
-observados e preditos e emite relatório editorial. Notas completas em
-[docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
-
-### Added
-- **Relatório Técnico v1.8.0 (consolidação final):** inclui a avaliação 2025 provisória (truncada ≤44; G4 37,9%), a transição de holdout (ADR-0011) e a trilha ampliada de rejeições (SRAG, e-SUS, SINAN, nowcast da cauda). 14 páginas, 8 figuras.
-- **2025 provisório (F46):** `backtest --eval-max-week 44` e G4 no manifesto (`g4_alert`). Nowcast Chain-Ladder da cauda testado e **não aprovado**: corrige internações, não diárias (UTI corrigida 0,989 vs truncada 0,965).
-- **OOF F03 para 2025 regenerado:** script parametrizado; 14 folds, 0% violação; painel 2025 com features completas. Avaliação fiel: UTI MASE 0,982 / ΔR² 0,019; com a cauda censurada (G4 37,9%) excluída, MASE 0,965 / ΔR² 0,078. 2025 é provisório até o SIH fechar.
-- **Transição para 2025 (ADR-0011):** builder aceita `--max-year 2025 --holdout-year 2026`; painel 2025 gerado (25.020 linhas). Avaliação-ponte 2025 (sem OOF F03): MASE 0,983/0,954/0,854, ΔR² UTI 0,011 — não promovível. Pré-requisito: regenerar o OOF hidrológico para 2025.
-- **A16 SINAN bloqueado no ambiente:** FTP DATASUS sem resposta e TABNET não aceita consulta programática.
-- **A17 e-SUS SG encerrado (F45):** os objetos SGL do catálogo retornam 403 e a API exige autenticação; além disso, o sistema só existe desde mar/2020, sem histórico para treinar as folds 2020/21. Critério novo: a feature precisa de histórico anterior às folds de avaliação.
-- **F44 — estudo das bases e novas ideias:** varredura das 11 fontes com uso específico no projeto e 13 ideias novas (A16–A23, B19–B20, D10–D11). Destaques: e-SUS SG como nowcast sindrômico (A17), SINAN notificações para a onda 2 (A16), SRAG como rótulo de onda para o B3 (B19) e GEFS para o modelo de enchente (A19).
-- **Piloto SRAG (F43, rejeitado):** microdados abertos do SIVEP-Gripe (2019–2024, 67.581 registros RS com UTI) agregados em região-semana. Correlação intra-ano 0,74–0,84, mas ΔR² misto: ganho em 2022, contraditório em 2023/2024 e **nulo em 2020/21** (sem histórico pré-pandemia). Lag de digitação mediano 10 dias. Fecha a última alavanca causal aberta do V1.
-- **F41 — A12/A13/B15:** calendário (rejeitado, misto), previsão de chuva (rejeitada pelo oráculo: chuva futura perfeita não melhora ΔR²) e spillover espacial (adiado: fluxos com 81% de nulos). Esgota os itens baratos testáveis antes do SIVEP.
-- **Flag de surto (B3 produtizado, F40):** `SurgeTimingModel` + `scripts/run_surge_timing.py` preveem semanas até o pico e emitem flag conservadora (`≤3` semanas). UTI 2024: MAE 3,55 sem., precisão **0,92**, recall 0,16 — alerta com poucos falsos positivos, complementar ao nowcast.
-- **F39 — B3/B5/B4 contra o nowcast:** B3 (timing do pico) reduz o erro de tempo em 15–20% mas recall baixo — flag conservador possível; B5 (tendência curta) e B4 (multi-horizonte) rejeitados: a mudança de ocupação é imprevisível em 1–6 semanas com as features atuais. Confirma que o defeito é informativo, não de modelagem.
-- **Inventário completo de possibilidades de melhoria:** `docs/POSSIBILIDADES-MELHORIA.md` — 50+ itens em 7 camadas, com evidência, ganho esperado, custo, risco e status; complementa o resumo priorizado em `IDEIAS-MELHORIA.md`.
-- **F38b — remover features colineares (rejeitado):** remover `indice_aterro_varzea`, `exposicao_aterro_ativa` e `severidade_hidro_f03_oof` derruba o VIF de 12,99 para 2,05, mas piora o MASE (+0,6% clínico) e o ΔR² (−24% UTI). Colinearidade não implica redundância: o G1 é estrutural e não deve ser "corrigido" removendo features.
-- **Análise G1/G3 + prova forense + B1+B2 (F38):** G1 cai de VIF 12,99 para 2,05 (PASS) ao remover 3 estáticas derivadas; G3 não é VIF — é dado (estabelecimentos sem cama). Prova forense: corr(pred, y_origin)=0,9993 > corr(pred, observado)=0,9955 (UTI copia t−2). B1+B2 (`stacked_delta_agaci`) melhora MASE para 0,9109 e mantém cobertura, mas ΔR² 0,241 < 0,25 → rejeitado por margem mínima.
-- **Relatório de ideias de mudança e melhoria:** `docs/IDEIAS-MELHORIA.md` — priorização por impacto × esforço (SIVEP, P50 stacking, timing do pico, avaliação por ΔR²/fase, V2 incremental), com metas e critérios de parada. Fundamentado nos achados F33–F37.
-- **Stacking condicional (F37, rejeitado):** `stacked_delta` escolhe o peso campeão×delta na calibração. Melhora a mediana (MASE 0,9219; ΔR² 0,238) e as folds pandêmicas, mas falha o critério (ΔR² < 0,25 e MAE pior em 3 folds). Documentado em `RESULTADOS-NEGATIVOS`.
-- **Delta-first exógeno (F36, rejeitado):** candidato `delta_first` (mesma arquitetura, sem features de âncora). Falha o critério pré-registrado: ΔR² 0,160 < 0,25 e MAE pior em 3/6 folds. Diagnóstico de blend mostra complementaridade (−3,1% MAE pooled, mas 3 folds piores), sugerindo stacking condicional; documentado em `RESULTADOS-NEGATIVOS`.
-- **Auditoria da âncora (F35) + instrumentação:** para UTI adulto, o modelo **não adiciona variância explicada** sobre `y_origin` (ΔR² = 0,00 pp), corrige a âncora em 5,4% e explica 3,7% da mudança semanal; é nowcast, não previsão. Clínico explica 13,4% do delta (ganho 7,4%) e respiratório 22,5% (ganho 12,9%). Resultado documentado com Diebold–Mariano e teste de horizonte. A régua passa a expor `delta_r2` e `sign_hit` por fold (`delta_r2_median`/`sign_hit_median` no sumário).
-- **Gate secundário delta_r2 (F35):** a catraca rejeita challenger que vence no MASE mas tem ΔR² < 0,20 e não supera o campeão; `summarize_eligibility` passa a expor `predictive_skill`. Testes cobrem bloqueio e promoção.
-- **Relatório Técnico v1.7.0:** relatório completo com suíte inteira (242 testes, 85%), Fig. 8 (nível vs. mudança), gate delta_r2 e números em pt-BR. Substitui o v1.6.0.
-- **Relatório Técnico v1.6.0:** reescrita completa do conteúdo (não só figuras) com o campeão `gbdt_agaci`, cobertura 0,814/0,828/0,809, diagnóstico pandêmico (1,83×; Spearman −0,035) e seção 6.4 do oráculo. 13 páginas reais; corrigido bug de duplicação de páginas no rodapé. Substitui v1.5.0/v1.5.1.
-- **Campeão passa a ser `gbdt_agaci`** (camada de intervalos adaptativa). O P50 é idêntico ao `gbdt_conformal` (mesmo `_gbdt_v1`), então o MASE não muda (0,9434 em UTI adulto); a cobertura mediana sobe de 0,768 para **0,814**, e nas folds pandêmicas de 0,599/0,626 para **0,793/0,803**. `gbdt_conformal` permanece como challenger.
-
-### Added
-- **Estudo F34 — pandemia e viés de UTI:** folds 2020–2021 são extrapolação de regime (choque de 1,83× no estado; treino termina em 2018/2019), não viés de capacidade (Spearman erro × déficit CNES = −0,035). AgACI já corrige a cobertura (0,599→0,793 em 2020) sem mudar o P50. Documento inclui guia de bases do período (SRAG, leitos COVID, vacinação, OxCGRT, mobilidade) com critérios de aceitação e guardas de vazamento.
-- **Relatório Técnico (PDF):** resultados e métodos atuais com 7 figuras em 300 DPI (Okabe-Ito), capa editorial, 6 capítulos e tabela explícita de limitações × contornos × status. Gerado por `scripts/build_relatorio_tecnico.py` a partir de artefatos reais.
-- **Fallback de capacidade (F33-c, rejeitado):** flag opt-in `--capacity-fallback {demand_mean,capacity_median}`. Corrige o defeito de usar a média da demanda como capacidade, melhora o MASE em −0,11% (UTI adulto) e o pior fold em 2,1%, mas a cobertura cai 0,0006 — critério pré-registrado falha, promoção rejeitada (ADR-0010). Default permanece `demand_mean`.
-- **Experimento de base de capacidade (F33-b, rejeitado):** flag opt-in `--capacity-basis {sus,existing}`. Usar todos os leitos existentes corrige o G3 (−66% violações) mas piora o MASE (+0,56% em UTI adulto; +1,14% em UTI total) — rejeitado pela régua e documentado em ADR-0009. Default permanece `sus`.
-- **Diagnóstico CNES (F33 etapa 4, somente leitura):** a ocupação de até 848% não é *overcrowding*. Em 2021, 25 de 98 estabelecimentos (25,5%) com atividade UTI adulto não declaram cama `uti_adulto`; usar `quantidade_existente` em vez de `quantidade_sus` reduz as violações semanais de 1.187 para 401 (−66%). Resíduo é declaração ausente (SIH fatura UTI sem cama CNES), não corrigível por denominador. Nenhuma mudança no painel; experimento A/B proposto.
-- **Higienização reprodutível (F33 etapa 3):** G3 passa a separar excesso de ocupação (razão máxima) de lacuna de capacidade (taxa sobre o painel, default 0,5%). Antes, uma única linha histórica com capacidade zero forçava `FAIL` para sempre. Acima do limite continua `FAIL` — a mudança é de semântica, não de rigor.
-- **Higienização reprodutível (F33 etapa 2):** o default de `stress_cols` do `ConformalFloodCalibrator` usava `api_montante_pond_lag0`, coluna inexistente nos frames do campeão — a escala rodava com 2 de 3 estressores em silêncio. Trocado por `chuva_montante_multihop_lag0` e travado por teste de contrato. Régua A/B: MASE invariante (P50 bruto), coverage +0,0005 (0,7679→0,7683 em UTI).
-- **Higienização reprodutível (F33):** `audit.hygiene_runner.run_panel_hygiene` + `scripts/run_hygiene_rs.py`. O G1 passa a usar as features declaradas pelo modelo (`DYNAMIC_FEATURE_COLS` + `STATIC_FEATURE_COLS`) em vez de lista manual — elimina o falso positivo de VIF `1e6` causado pelas colunas alias `*_pond`/`*_multihop`. Holdout protegido por contrato (`max_year < 2025`).
-- CLI `benchmark`/`run`/`report` com splits causais por alvo, catraca, elegibilidade e PDF.
-- Painel de modelagem persistido (`rs_modeling_panel_v3.parquet`, anos `<= 2024`).
-- 13 candidatos no registry, incluindo conformais online (`gbdt_agaci`, `gbdt_spci`).
-- Figuras por região (30 painéis), contexto histórico e seção de elegibilidade no relatório.
-- `CITATION.cff` e `LICENSE` (MIT).
-
-### Changed
-- Execução paralela por alvo (`--jobs`): `1.141 s → 434 s`.
-- Backend bayesiano plugável (`--sampler nutpie|numpyro`, `--device auto|cpu|gpu`).
-- `verify-rs` passa a usar o painel `v3`.
-
-### Fixed
-- Inclinação do choque no modelo bayesiano com `HalfNormal` (conformidade com `ADR-0001`).
-- Rotas e parâmetros do cliente ANA HidroWeb (`OAUth/v1`, `CodigoDaEstacao`, `TipoFiltroData`,
-  `RangeIntervaloDeBusca`).
-
 ## [Unreleased]
 
-### Added
-- **Pacote de auditoria local (Antigravity + Neon):** `docs/audit/` com mission brief, prompt, harness (papéis/subagentes, ciclo de 8 etapas, skills), template de relatório e `scripts/audit_cycle.sh` (gates + higiene + snapshot). Pré-voo executado: todos os gates ok.
+### Planned
+- **Onda 2 (pré-registro estrito pós-`v20_clean_baseline`):** avaliação sequencial de `H4` (`Constrained Ridge` + `AgACI`), `H5` (`BOCPD`/EWMA causal), `H2` (detector de *onset* SRAG `B19/D11`) e `H3` (re-piloto SRAG não-UTI + corte *vintage* `DT_DIGITA <= t₀`).
+
+## [2.0.0] — 2026-11-30
+
+Baseline científico saneado (`v20_clean_baseline`), refatoração editorial do relatório PDF (`Doc1`),
+promoção formal do campeão `gbdt_agaci` ([ADR-0012](docs/adr/0012-promocao-gbdt-agaci.md)) e
+sincronização documental (`Doc2–Doc4`). Notas em [docs/RELEASES/v2.0.0.md](docs/RELEASES/v2.0.0.md).
 
 ### Added
-- **Benchmark por ano (F47):** todo run grava `backtest_per_year.csv` (MASE, cobertura, ΔR², fase por ano × candidato). Estudo mostra ranking estável na UTI, mas o ridge vence o campeão em 4/7 anos no respiratório — o agregado esconde heterogeneidade. Uso diagnóstico; seleção permanece no agregado.
+- **Baseline limpo `v20_clean_baseline` (Fatia 1C / F50):** execução unificada nos 4 alvos (`uti_adulto`, `uti_total`, `clinico`, `respiratorio`) em 7 folds (`2019–2024` completos + `2025 <= sem. 44`, `G4 = 37,95%`, `seed = 42`), gravando `backtest_summary.csv` (com `mase_pooled`, `xcorr_lag`, `event_mae`), `backtest_folds.csv`, `backtest_per_year.csv`, `predictions.parquet` (`771.120` linhas via `_cmd_backtest`) e `run_manifest.json`.
+- **ADR-0012 (`docs/adr/0012-promocao-gbdt-agaci.md`):** formalização da promoção de `gbdt_agaci` sobre `gbdt_conformal` (cobertura 7-fold `80,3%–80,9%` e 6-fold `80,8%–82,7%`, `0` violações monotônicas).
+- **Suíte *Prove-It* (`C-09`, `tests/unit/test_leakage.py`):** testes determinísticos de não-vazamento temporal e espacial cobrindo `M1–M12`, `D1–D5` e `H1`.
+- **Testes do gerador de PDF (`tests/unit/test_build_relatorio_tecnico.py`):** `15` novos testes cobrindo `validate_generated_html`, leitura dinâmica de logs de verificação, `fig_capacity` dinâmico, supressão LGPD `n < 5` e bloqueio de `2026`.
+- **Documentação de features `F48`–`F50`:** registro completo das Fatias 1A, 1B e 1C em `docs/features/`.
 
-## [v1.9.1] — 2026-11-30
+### Changed
+- **Gerador de Relatório Técnico (`scripts/build_relatorio_tecnico.py`, `Doc1`):** refatorado para ler versão dinamicamente de `pyproject.toml` (`2.0.0`), métricas de `reports/runs/v20_clean_baseline/`, higiene de `rs_v3_{2024,2025}.json`, verificações de `reports/audit/*.log` e contradições de capacidade de `rs_modeling_panel_v3_2025.parquet`; adicionados *heatmap* F47 por ano, 2 regiões-âncora em `W15–24`, Onda 2/SRAG não-UTI com supressão `n < 5`, contrafactuais `BSTS` + `SimPy` e validação estrita `validate_generated_html` (zero Markdown/LaTeX cru, banner `ADR-0005` Opção B e holdout `2026` / `ADR-0011` Opção A).
+- **Sincronização `Doc2–Doc4`:** atualizados `pyproject.toml`/`__init__.py` (`2.0.0`), `CONSTRAINTS.md` (`C-03` e `C-09 Enforced`, baseline `86,04%`), `docs/PROGRESSO.md`, `README.md`, `docs/audit/MISSION-BRIEF.md`, `docs/IDEIAS-MELHORIA.md`, `docs/POSSIBILIDADES-MELHORIA.md`, `docs/runbooks/acesso-bases-pendentes.md`, `src/previsao_leitos/audit/pending_items.py` e `docs/features/RESULTADOS-NEGATIVOS.md`.
+
+### Fixed
+- **Fatia 1A — Saneamento de vazamentos e régua (`M2–M12`, `H1`, `F48`):** `attach_capacity(..., train_end_year=...)`, perturbação das colunas reais em `model_benchmark.py`, `.shift(-2)` dentro de `.over()` e guarda de holdout em `surge_timing.py`, `SplitPolicy.holdout_year = 2026` alinhado (incl. `hierarchical_bayes.py`) com testes corrigidos (`match="holdout"`), `eval_max_week` restrito a `2025` em `backtest.py` sem saltar `2023` em `make_modeling_splits`, congelamento de `_thr` em `cal_df` no `RegimeStackedAgaciForecaster`, correção do *publication lag* NOAA ONI, `xcorr_lag`/`event_mae`, propagação de `--seed`, `basin_cluster_bootstrap_ci` (`ADR-0003`), catraca ativa, correção de P50 em `PersistenceForecaster` e `online=True` em `f041_agaci`/`f041_spci`.
+- **Fatia 1B — OOF causal, painéis imutáveis e LGPD (`M1`, `D1–D5`, `F49`):** `ctx_rain_mean/std`, z-scores e `TemperatureScaler` por fold em `hydrology/oof.py` + `scripts/run_rs_f03_hydrology.py` (`0,0` viol. `autograd`); separação imutável de `rs_modeling_panel_v3.parquet` (`<= 2024`) vs. `rs_modeling_panel_v3_2025.parquet` (`<= 2025`); calendário ISO (`dt.iso_year()`) em `build_srag_region_week.py`; higiene multi-alvo (`by_target`) em `rs_v3_2024.json` e `rs_v3_2025.json`; supressão `n < 5` aplicada em `srag_uti_region_week.parquet` e `srag_non_uti_region_week_vintage.parquet` (`DT_DIGITA <= t₀`) seguida de expurgo dos brutos `data/raw/srag/INFLUD*.parquet` (`ADR-0005` Opção B).
+- **Verificação:** `288 passed, 1 deselected` (`86,04%` cobertura), `ruff=0`, `mypy=0` (`79` arq.), `check_constraints=0` (`133` arq.), `pip-audit` limpo.
+
+## [1.9.1] — 2026-11-30
 
 ### Changed
 - **Relatório técnico v1.9.1:** adiciona capítulo de metodologia, definição das métricas, gates G1–G8 (limiares e status), critérios de aceitação e verificação mecânica. Sem mudança de código/modelo (16 páginas).
 
-## [v1.9.0] — 2026-11-30
+## [1.9.0] — 2026-11-30
 
 ### Changed
 - **Default promovido (ADR-0011):** 2025 é avaliação e 2026 é holdout; painel default inclui 2025; OOF F03 regenerado. Avaliação 2025 truncada (`--eval-max-week 44`) publicada como provisória (G4 37,9%). Relatório v1.9.0 (14 páginas).
 
-## [Unreleased]
+## [1.8.0] — 2026-11-30
 
 ### Added
-- **Pacote de auditoria local (Antigravity + Neon):** `docs/audit/` com mission brief, prompt, harness (papéis/subagentes, ciclo de 8 etapas, skills), template de relatório e `scripts/audit_cycle.sh` (gates + higiene + snapshot). Pré-voo executado: todos os gates ok.
+- **Benchmark por ano (F47):** todo run grava `backtest_per_year.csv` (MASE, cobertura, ΔR², fase por ano × candidato). Uso estritamente diagnóstico; seleção permanece no agregado.
+- **Pacote de auditoria local:** `docs/audit/` com mission brief, prompt, harness, template de relatório e `scripts/audit_cycle.sh` (gates + higiene + snapshot).
+- **F46 — 2025 provisório e A16 bloqueado:** `backtest --eval-max-week 44` e G4 no manifesto (`g4_alert`); Chain-Ladder da cauda testado e não aprovado; OOF F03 2025 regenerado; A16 SINAN leptospirose bloqueado (FTP DATASUS/TABNET).
+- **F45 — A17 e-SUS SG encerrado:** objetos SGL com `403` e API autenticada; sem histórico pré-2020 para folds pandêmicas.
+- **F44 — estudo das bases e novas ideias:** varredura das 11 fontes e 13 ideias (`A16–A23`, `B19–B20`, `D10–D11`).
+- **F43 — Piloto SRAG (rejeitado como feature direta):** microdados SIVEP-Gripe agregados; ΔR² misto e nulo em 2020/21; lag mediano ~9–10 dias.
+- **F41 (`A12/A13/B15`), F40 (`SurgeTimingModel`), F39 (`B3/B5/B4`), F38/F38b (`G1/G3`), F37/F37b (`stacked_delta`), F36 (`delta_first`) e F35 (auditoria da âncora + gate ΔR²).**
+
+## [1.5.0] — 2026-11-28
 
 ### Added
-- **Spike neural quantílico de demanda (F32) — rejeitado:** `NeuralQuantileForecaster` (MLP com cabeça P10–P95, *pinball loss*, `torch` lazy) como candidato `neural_quantile`. Régua 6 folds: **pior** em todos os alvos (`+2,5%` a `+12,1%` de MASE; pior que a persistência em UTI/clínico) e fase pior — nova classe de modelo **não** quebra a persistência sem líder (confirma F30). Código mantido como candidato opt-in transparente (não promovido).
-
-### Removed
-- **Higienização v1.5 — experimentos rejeitados removidos:** flags e código de `--dengue`, `--shock-memory`, `--roni`, `--soi`, `--bom`, `--temperature` (guardas, fetchers/parsers/builders, joins do painel e testes). Documentação consolidada em [docs/features/RESULTADOS-NEGATIVOS.md](docs/features/RESULTADOS-NEGATIVOS.md). Mantidos o campeão `gbdt_conformal` e os melhores métodos (`--admissions-momentum`, ENSO **ONI**, hidrologia de enchente, conformal `Flood`/`AgACI`/`SPCI`, `SimPy`/`pareto`, LOS com riscos competitivos).
-
-### Added
-- **Temperatura média semanal como covariável de demanda ([F31](docs/features/RESULTADOS-NEGATIVOS.md)) — resultado negativo:** flag `--temperature` (default off) inclui `temp_media_sem_c` (defasagens 0/1/2); rejeitada na régua (MASE `-0,18%` máx., fase só `-0,45` sem. em UTI) — redundante com os harmônicos sazonais. Confirma o F30: o líder precisa ser a onda viral/laboratorial, não o frio médio.
-
-### Changed
-- **Task 2.1 — data lake nacional 2 níveis em Polars (`ingestion/data_lake.py`):** `write_hive_partitioned` (escrita atômica Hive `uf=`/`bacia=`), `scan_hive_partitioned` (nível 1, lazy com pushdown) e `sink_hive_partitioned` (nível 2, streaming por partição via `sink_parquet`); 6 testes de round-trip/partição/guardas ([ADR-0008](docs/adr/0008-polars-over-dask.md)).
-
-### Changed
-- **Task 2.1 — remoção do `dask` ([ADR-0008](docs/adr/0008-polars-over-dask.md)):** extra `scale` passa a ter apenas `aeon`/`torch-geometric`; `dask`/`distributed` (e transitivas `tornado`/`toolz`/`partd`/`zict`/`locket`/`tblib`) removidos de `pyproject.toml`/`uv.lock` (235 pacotes).
-
-### Added
-- **Estudo de estratégias não ortodoxas para adiantar a previsão ([F30](docs/features/30-estrategias-fase-analise.md)):** o campeão é persistência com lag `h=2` (corr `0,99`); o erro de fase decompõe-se nas features defasadas (`y_origin +2`, `y_roll4 +3–4`, `y_roll12 +5–8` sem.). O delta `y_{t+2}−y_t` é ruído (corr `< 0,05`); extrapolação de tendência não adianta o pico; correção de fase *a posteriori* é red herring. Recomendação: temperatura/vigilância viral como líderes e reenquadrar como *nowcast*, com metodologia de teste (régua + catraca + pré-registro) para nunca promover versão pior.
-
-### Added
-- **Task 2.2 — LOS com riscos competitivos agregado + remoção do `scikit-survival` (GPL-3.0):** `AggregatedCompetingRisksLosEstimator` (hazard causa-específico + Aalen-Johansen, entrada agregada bucket-level LGPD-safe) em `demand/los.py`; `scikit-survival` removido de `pyproject.toml`/`uv.lock` (e deps transitivas `ecos`/`numexpr`/`osqp`). Diagnóstico de higiene (G1 = colinearidade mecânica `chuva_sem`×`chuva_catchment`; G4 = censura do holdout 2025) e de fase (campeão ≈ persistência com lag +2, corr 0,99) documentados em [docs/features/29](docs/features/29-diagnostico-higiene-fase-e-v2.md).
-
-### Added
-- **Marco M1 — Dossiê Master `v1.4.0` (PDF editorial, 6 capítulos):** emitido via `previsao-leitos verify-rs` a partir do painel `v3` (`RS 2024`), com 6 figuras 300 DPI, scorecard de higiene, contrafactuais `SimPy` e a seção de pontos pendentes (SIVEP-Gripe, erro de fase, catraca). Artefatos versionados em [`docs/RELEASES/v1.4.0-dossie/`](docs/RELEASES/v1.4.0-dossie/) e linkados no README. Relatório transparente: higiene `FAIL` (G1 `VIF 5,31`, G4 censura `37,9%`) documentada no Capítulo 6.
+- **Relatórios Técnicos v1.6.0 / v1.7.0:** reescrita editorial com `gbdt_agaci`, diagnóstico pandêmico (`1,83×`), Fig. 8 (nível vs. mudança) e gate `delta_r2`.
+- **Estudo F34 (pandemia e viés de UTI), F33/F33-b/F33-c (`ADR-0009` e `ADR-0010`), F32 (`NeuralQuantileForecaster` rejeitado), F31 (temperatura rejeitada), F30 (estratégias de fase) e Task 2.1/2.2 (`Polars` data lake + `AggregatedCompetingRisksLosEstimator`, remoção de `dask` e `scikit-survival`).**
+- **Higienização v1.5:** removidas flags e código dos experimentos rejeitados (`--dengue`, `--shock-memory`, `--roni`, `--soi`, `--bom`, `--temperature`); memória preservada em [docs/features/RESULTADOS-NEGATIVOS.md](docs/features/RESULTADOS-NEGATIVOS.md).
+- **Marco M1 — Dossiê Master `v1.4.0` (PDF editorial, 6 capítulos):** emitido via `previsao-leitos verify-rs` a partir do painel `v3` (`RS 2024`), com 6 figuras 300 DPI, scorecard de higiene, contrafactuais `SimPy` e seção de pontos pendentes ([docs/RELEASES/v1.4.0-dossie/](docs/RELEASES/v1.4.0-dossie/)).
 
 ## [1.4.0] — 2026-11-27
 
@@ -152,6 +106,12 @@ observados e preditos e emite relatório editorial. Notas completas em
 
 ### Removed
 - **Aposentadoria do Protótipo Legado (`legacy/previsao_leitos_colab.py`):** Removido o script monolítico inicial em commit dedicado após atingimento de paridade modular (`domain`, `ingestion`, `geo`, `demand`, `readiness`, `audit`, `cli`), cobertura de testes `86,8%` ($\ge 80\%$) e pipeline RS 2024 auditado com zero vazamento (histórico preservado integralmente no Git).
+
+## [1.3.0] — 2026-11-26
+
+Primeira release executável: um comando roda 13 modelos em 4 alvos, compara leitos
+observados e preditos e emite relatório editorial. Notas completas em
+[docs/RELEASES/v1.3.0.md](docs/RELEASES/v1.3.0.md).
 
 ### Added
 - **Etapa 3 / Feature F16 (`Task 1.3.1` — Benchmark Multi-Modelo, CLI Única e Relatório Comparativo):**

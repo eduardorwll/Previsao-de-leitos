@@ -1,7 +1,7 @@
 # Acesso às Bases de Dados — Tentativa e Status (SCPA)
 
-> **Status:** 📋 Acesso solicitado; bases parcialmente bloqueadas | **Atualizado:** 2026-11-27
-> **Fronteira:** *Not for patient care or live clinical use* | **LGPD:** zero PII; agregação na fronteira; supressão $n < 5$ (`ADR-0005`)
+> **Status:** 📋 Bases parcialmente bloqueadas; SRAG aberto agregado e expurgado (`ADR-0005` Opção B) | **Atualizado:** 2026-11-30
+> **Fronteira:** *Not for patient care or live clinical use* | **LGPD:** zero PII; agregação na fronteira; supressão $n < 5$ nas saídas publicadas e agregados SRAG (`ADR-0005`)
 
 ## 1. Contexto
 
@@ -16,7 +16,7 @@ as fontes já disponíveis (`SIH-SUS`, `CNES`, `MERGE-CPTEC`, `NASA POWER`, `ERA
 
 | # | Base / Grupo | Finalidade no projeto | Estado atual | Alavanca desbloqueada |
 | :-: | :--- | :--- | :--- | :--- |
-| 1 | **SIVEP-Gripe (SRAG viral)** | Indicador líder da onda respiratória epidêmica (influenza/COVID/VSR) que *lidera* o pico de demanda | ⛔ `403/404` sem API key da Base dos Dados | **Reduz o erro de fase (4,3–7,4 sem.)** — colunas `srag_viral_confirmado`/`frac_srag_viral` já previstas no `two_stage.py` |
+| 1 | **SIVEP-Gripe (SRAG viral)** | Indicador líder da onda respiratória epidêmica (influenza/COVID/VSR) e rótulo de *onset* | ✅ **dados abertos agregados (`2019–2025 <= sem. 44`)**; piloto F43 rejeitado como feature direta; brutos `INFLUD*.parquet` expurgados | **Re-piloto `H2`/`H3` (Onda 2)** com `srag_uti_region_week.parquet` e `srag_non_uti_region_week_vintage.parquet` (`DT_DIGITA <= t₀`, calendário ISO, `n < 5`) |
 | 2 | **SINAN (Leptospirose)** | Onda 2 pós-enchente (leptospirose grave → UTI, D+7 a D+30) | ⚠️ dengue já extraída; leptospirose aguarda | Modelagem da Onda 2 |
 | 3 | **S2iD / FIDE (MIDR)** | Decretos + danos humanos (`desabrigados`, `enfermos`, danos a hospitais) | ⛔ download CSV via Playwright não dispara | Deslocamento populacional + dano à rede |
 | 4 | **ANA HidroWeb API v2** | Cotas/vazões (sinal físico real de enchente) | ✅ **acesso concedido**; credenciais mantidas — se o `401` persistir, seguir com fallback Zenodo | Hidrologia observada (fallback ativo) |
@@ -38,8 +38,11 @@ uso assistencial ou operacional ao vivo. O tratamento é estritamente agregado n
 
 ## 4. Próximos passos
 
-1. **SIVEP-Gripe:** solicitação enviada — **aguardando resposta** (perfil de leitor estadual,
-   justificativa em `docs/runbooks/solicitacao-sivep-gripe.md`).
+1. **SIVEP-Gripe:** microdados abertos `INFLUD19..25` já agregados por região e semana ISO em
+   `data/processed/srag_uti_region_week.parquet` e `data/processed/srag_non_uti_region_week_vintage.parquet`
+   (supressão $n < 5$, corte `DT_DIGITA <= t₀`, sem leitura de `2026`), com remoção completa dos
+   brutos `data/raw/srag/INFLUD*.parquet` (`ADR-0005` Opção B). Piloto direto F43 rejeitado;
+   re-piloto `H2` (detector de *onset*) e `H3` (não-UTI *vintage*) pré-registrados na Onda 2.
 2. **SINAN:** incluir leptospirose na mesma via de acesso (Base dos Dados / OpenDataSUS).
 3. **S2iD:** retomar inspecionando o *datepicker* do formulário (campo de data inicial ausente —
    ver `docs/runbooks/ingest-s2id-sinan.md`).

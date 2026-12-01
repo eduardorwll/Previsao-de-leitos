@@ -8,8 +8,8 @@ abstract: >-
   Inclui ingestão com LGPD, hidrologia calibrada, modelos probabilísticos de
   demanda, simulação de filas, auditoria contrafactual, explicabilidade auditada
   e um benchmark multi-modelo executável por linha de comando.
-version: "1.4.0"
-date-released: "2026-11-26"
+version: "2.0.0"
+date-released: "2026-11-30"
 license: MIT
 url: "https://github.com/eduardorwll/Previsao-de-leitos"
 repository-code: "https://github.com/eduardorwll/Previsao-de-leitos"

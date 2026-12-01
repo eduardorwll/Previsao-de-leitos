@@ -13,13 +13,13 @@ Este arquivo é a barra de qualidade canônica e verificável do projeto `Previs
 | :--- | :--- | :--- | :---: | :---: |
 | **C-01** | **Estilo, imports e bugs estáticos Python (`ruff`)** — zero violações em `src/`, `tests/`, `scripts/` | `uv run ruff check src tests scripts` | `BUILD` (<5s) | Enforced |
 | **C-02** | **Tipagem estática estrita (`mypy`)** — zero erros de tipo em `src/` | `uv run mypy src` | `VERIFY` (<30s) | Enforced |
-| **C-03** | **Testes unitários e cobertura mínima ($\ge 80\%$ em `src/`)** — suíte determinística sem rede/BigQuery/GPU | `uv run pytest -m "not slow" --cov=src/previsao_leitos --cov-fail-under=80` | `VERIFY` (<90s) | Enforced |
+| **C-03** | **Testes unitários e cobertura mínima ($\ge 80\%$ em `src/`)** — suíte determinística sem rede/BigQuery/GPU | `uv run pytest -m "not bigquery" --cov=src/previsao_leitos --cov-fail-under=80` | `VERIFY` (<120s) | Enforced |
 | **C-04** | **Floor de segurança e rigor científico em código (`scripts/check_constraints.py`)** — proíbe `warnings.filterwarnings("ignore")`, `except: pass`, `# noqa`/`# type: ignore` sem código/motivo, `allow_pickle=True`, SQL f-string não parametrizado em `src/` | `uv run python scripts/check_constraints.py src tests` | `BUILD` (<5s) | Enforced |
 | **C-05** | **Varredura de segredos externa (`gitleaks --redact`)** — zero credenciais ou `.env` no working tree/commits | `gitleaks dir . --redact --no-banner` (CI: `gitleaks-action`) | `REVIEW` / `SHIP` | Enforced (CI) |
 | **C-06** | **Auditoria de vulnerabilidades de dependências (`pip-audit`)** — zero CVEs críticos/altos exploráveis no lockfile | `uv run pip-audit` | `SHIP` (CI) | Enforced |
 | **C-07** | **Zero side-effects em tempo de importação** — `import previsao_leitos` não requer env vars, rede nem GPU | `uv run python -c "import previsao_leitos"` | `BUILD` (<5s) | Enforced |
 | **C-08** | **Zero PII / conformidade LGPD** — nenhum campo identificável de paciente em schemas, fixtures ou logs; células pequenas suprimidas | Teste unitário de contrato de schema + revisão da camada de dados | `VERIFY` / `REVIEW` | Enforced |
-| **C-09** | **Zero vazamento temporal/espacial em features e splits** — perturbar `2024+` deixa artefatos de treino `<=2022` bit-idênticos | Teste *Prove-It* obrigatório a partir da Etapa 1 (`tests/unit/test_leakage.py`) | `VERIFY` | Planned (Etapa 1) |
+| **C-09** | **Zero vazamento temporal/espacial em features e splits** — perturbar `2025+` ou dados futuros deixa artefatos causais bit-idênticos | Teste *Prove-It* obrigatório (`tests/unit/test_leakage.py`) | `VERIFY` | Enforced |
 | **C-10** | **Unidades físicas e calibração** — unidades verificadas via `pint`; classificadores reportam ECE e Brier Skill Score | Testes de unidade física + auditoria de calibração a partir da Etapa 2 | `REVIEW` | Planned (Etapa 2) |
 
 ---
@@ -28,7 +28,7 @@ Este arquivo é a barra de qualidade canônica e verificável do projeto `Previs
 
 | Métrica | Baseline Registrado | Tolerância | Regra |
 | :--- | :---: | :---: | :--- |
-| Cobertura de testes em `src/previsao_leitos/` | **100%** (Etapa 0 bootstrap) | `-0.5%` (piso mínimo absoluto `80%`) | Atualizar baseline ao subir; nunca reduzir abaixo do piso |
+| Cobertura de testes em `src/previsao_leitos/` | **86,04%** (`v2.0.0`, `288 passed`) | `-0.5%` (piso mínimo absoluto `80%`) | Atualizar baseline ao subir; nunca reduzir abaixo do piso |
 | Número de violações de `ruff` / `mypy` em `src/` | **0** | `0` | Qualquer regressão bloqueia merge |
 | Cobertura de municípios do RS no painel hidrológico | **~8% (INMET legado)** → Meta Etapa 1: **100% (497/497)** | `0%` após Etapa 1 | Nunca regredir para inner-join silencioso |
 

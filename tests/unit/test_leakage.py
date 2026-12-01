@@ -894,3 +894,30 @@ def test_c09_srag_iso_calendar_and_vintage_dt_digita_causality(tmp_path: Path) -
 
     with pytest.raises(DataContractError, match="holdout"):
         aggregate_srag_region_weeks([df_base], ibge, max_year=2026)
+
+
+def test_run_rs_f03_hydrology_audit_2024_guard_handles_max_year_below_2024() -> None:
+    """Regressão M3: `--max-year < 2024` não pode quebrar `Audit 2024` pós-gravação."""
+    mod = _load_script_module("run_rs_f03_hydrology.py", "run_rs_f03_hydrology_script")
+    panel = _synthetic_hydro_panel(years=(2021, 2022, 2023), n_regions=2, n_weeks=52)
+    oof_out = pl.DataFrame(
+        {
+            "nome_regiao_saude": ["R0", "R1"],
+            "ano_epi": [2023, 2023],
+            "semana_epi": [10, 10],
+            "prob_enchente_f03_oof": [0.1, 0.2],
+            "severidade_hidro_f03_oof": [0.0, 0.1],
+        }
+    )
+    line = mod._format_oof_audit_2024_line(oof_out, panel, max_year=2023)
+    assert "indisponível" in line
+    assert "--max-year=2023" in line
+
+
+def test_build_readme_figures_uses_gbdt_agaci_and_guards_2025() -> None:
+    """Regressão M3: `build_readme_figures.py` usa `gbdt_agaci` e trunca 2025 em <= 44."""
+    mod = _load_script_module("build_readme_figures.py", "build_readme_figures_script")
+    assert mod.MODELS == ("gbdt_agaci", "persistencia")
+    assert mod._resolve_panel_path(None, (2024,)).name == "rs_modeling_panel_v3.parquet"
+    assert mod._resolve_panel_path(None, (2025,)).name == "rs_modeling_panel_v3_2025.parquet"
+

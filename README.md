@@ -10,12 +10,12 @@ contrafactual e — desde a `v1.3.0` — **um comando único** que roda 13 model
 compara leitos observados e preditos e emite um relatório em PDF.
 
 [![CI](https://github.com/eduardorwll/Previsao-de-leitos/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/eduardorwll/Previsao-de-leitos/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.4.0-0f766e)](https://github.com/eduardorwll/Previsao-de-leitos/releases/tag/v1.4.0)
+[![Release](https://img.shields.io/badge/release-v2.0.0-0f766e)](https://github.com/eduardorwll/Previsao-de-leitos/releases/tag/v2.0.0)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![uv](https://img.shields.io/badge/managed%20by-uv-DE5FE9)](https://docs.astral.sh/uv/)
 [![Ruff](https://img.shields.io/badge/lint-ruff-261230)](https://docs.astral.sh/ruff/)
 [![mypy](https://img.shields.io/badge/types-mypy%20strict-2A6DB2)](https://mypy-lang.org/)
-[![Coverage](https://img.shields.io/badge/coverage-84.9%25-brightgreen)](#qualidade-e-reprodutibilidade)
+[![Coverage](https://img.shields.io/badge/coverage-86.0%25-brightgreen)](#qualidade-e-reprodutibilidade)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3DA639)](LICENSE)
 
 > **Fronteira clínica e operacional.** Este repositório é de **pesquisa e avaliação
@@ -42,13 +42,13 @@ compara leitos observados e preditos e emite um relatório em PDF.
 
 ## Destaques
 
-| Frente | Resultado auditado |
+| Frente | Resultado auditado (`v20_clean_baseline`) |
 | :--- | :--- |
-| **Demanda de leitos (`F04.1`)** | `MAE 3,51` leitos/dia em UTI adulto (`RS 2024`), `MASE 0,984` vs. persistência |
-| **Hidrologia (`F03.1`)** | `ROC-AUC 0,789`, `BSS +0,156` em grade `0,1°` anti-*MAUP* (OOF real na RX 7600 / ROCm) |
-| **Calibração de surtos** | `BSS_pos +0,237`, `ECE 0,041`, cobertura `AgACI` `79,4%` (P10–P90) |
-| **Prontidão e filas (`SimPy`)** | `-65%` de eletivas adiadas e pico de fila `20,5 → 1,0` (POA) na fronteira de Pareto |
-| **Benchmark multi-modelo (`v1.3.0`)** | 13 modelos × 4 alvos em **434 s** (4 processos), PDF comparativo com 30 regiões |
+| **Demanda de leitos (`gbdt_agaci`, 7 folds)** | `MASE 0,9636` UTI adulto (`0,9486` 6f), `0,9757` UTI total, `0,9782` clínico, `0,8649` respiratório |
+| **Cobertura (`ADR-0012`)** | `80,3%–80,9%` (7 folds) e `80,8%–82,7%` (6 folds) com **`0` violações monotônicas** |
+| **Hidrologia causal (`F03.1`)** | `corr = 0,572` (`15` folds `<= 2025`, `0,0` viol. `autograd` na RX 7600 / ROCm) |
+| **Prontidão e filas (`SimPy`, RS 2024)** | `-100%` de pico de fila (`65 → 0` pac.) e `12` dias de sobrecarga evitados em POA (`h=2` vs `h=0`) |
+| **Benchmark multi-modelo (`v2.0.0`)** | 18 modelos × 4 alvos × 7 folds (`2019–2025 <= 44`), `predictions.parquet` (`771k` linhas) |
 | **Explicabilidade e Bayes (`1.2.6`)** | SHAP 2 estágios com erro aditivo `5,3e-16`; MCMC com `R-hat 1,005` / `ESS 761` |
 
 ---
@@ -68,13 +68,15 @@ no ano de auditoria (`2024`):
 </p>
 
 **Como ler:** o eixo vertical é o total regional por semana (UTI adulto em diárias semanais;
-clínico em pacientes-dia). O campeão acompanha a forma e o patamar da demanda — `MASE ≈ 0,94`
-(UTI adulto) e `≈ 0,92` (clínico) frente à persistência — mas ainda **erra o pico de inverno em
-~4–6 semanas**, uma limitação de causa epidêmica conhecida e registrada em
+clínico em pacientes-dia). No baseline limpo `v20_clean_baseline`, o campeão acompanha a forma
+e o patamar da demanda — `MASE 0,9636` (7f) / `0,9486` (6f) em UTI adulto e `0,9782` (7f) /
+`0,9273` (6f) em clínico frente à persistência — mas ainda **erra o pico em ~4,6–6,4 semanas**,
+uma limitação de causa epidêmica conhecida e registrada em
 [pontos pendentes](docs/runbooks/acesso-bases-pendentes.md).
 
 Relatórios completos com tabelas por região, calibração, catraca e contrafactuais:
-[Dossiê Master (PDF, 6 capítulos)](docs/RELEASES/v1.4.0-dossie/relatorio_execucao_completo.pdf) ·
+[Relatório Técnico v2.0.0 (PDF, 6 capítulos)](docs/RELEASES/v2.0.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_0_0.pdf) ·
+[Dossiê Master v1.4.0 (PDF)](docs/RELEASES/v1.4.0-dossie/relatorio_execucao_completo.pdf) ·
 [Benchmark](docs/benchmark/README.md) ·
 [Padrão de relatório PDF](docs/guides/padrao-relatorio-tecnico-pdf.md) ·
 [Mapa de Progresso](docs/PROGRESSO.md) ·
@@ -102,7 +104,7 @@ uv run previsao-leitos doctor
 uv run ruff check src tests scripts
 uv run mypy src
 uv run python scripts/check_constraints.py src tests
-uv run pytest -m "not slow" --cov=src/previsao_leitos --cov-fail-under=80
+uv run pytest -m "not bigquery" --cov=src/previsao_leitos --cov-fail-under=80
 ```
 
 Com GPU AMD (ROCm 7.2) ou NVIDIA (CUDA 12.8), troque `--extra cpu` por `--extra rocm` ou
@@ -115,12 +117,14 @@ Com GPU AMD (ROCm 7.2) ou NVIDIA (CUDA 12.8), troque `--extra cpu` por `--extra 
 O fluxo completo — treinar, avaliar, comparar e relatar — em dois passos:
 
 ```bash
-# 1. monta o painel de modelagem (rede só aqui; grava apenas anos <= 2024)
+# 1. monta o painel histórico (<= 2024) e opcionalmente o de transição (--max-year 2025)
 uv run --no-sync python scripts/build_rs_modeling_panel.py
+uv run --no-sync python scripts/build_rs_modeling_panel.py --max-year 2025
 
-# 2. roda 13 modelos nos 4 alvos, em paralelo, e emite o PDF comparativo
-uv run --no-sync previsao-leitos run --target all --models all --eval-year 2024 \
-  --run-id rs_v1_3_benchmark_2024 --jobs 4
+# 2. roda o backtest limpo oficial (2019–2025 <= 44, sem 2026)
+uv run --no-sync previsao-leitos backtest --target all --folds 2019-2025 \
+  --eval-max-week 44 --models all --exclude hierarchical_bayes --seed 42 \
+  --n-boot 50 --no-report --run-id v20_clean_baseline
 ```
 
 Saídas em `reports/runs/<run-id>/`:
@@ -191,11 +195,14 @@ domain → ingestion → geo → hydrology → demand → readiness → audit �
 ## Dados, privacidade e holdout
 
 - **Zero PII.** Nenhum CPF, CNS, nome, nascimento ou prontuário é ingerido ou armazenado.
-- **Agregação na fronteira** e **supressão de células com `n < 5`** em toda tabela publicada.
+- **LGPD (`ADR-0005` Opção B).** Supressão `n < 5` nas saídas publicadas (relatórios, PDF, CSVs
+  comparativos) e nos agregados SRAG (`srag_uti_region_week.parquet` e
+  `srag_non_uti_region_week_vintage.parquet`), preservando as séries regionais de treino nos
+  painéis internos; sem microdados individuais (`INFLUD*.parquet`) em disco.
 - **Fontes abertas e oficiais:** CNES, SIH/SUS, IBGE, MapBiomas, ERA5-Land, NASA POWER,
-  MERGE-CPTEC, NOAA CPC, ANA HidroWeb e Zenodo (IPH-UFRGS).
-- **Holdout lacrado.** `2025` (PROBAST+AI) e `2026` (prospectivo virgem) só são avaliados no
-  `Marco M2`; o ano `2025` é fisicamente removido do painel de modelagem e bloqueado na CLI.
+  MERGE-CPTEC, NOAA CPC, ANA HidroWeb, Zenodo (IPH-UFRGS) e agregados SIVEP-Gripe/SRAG.
+- **Holdout lacrado (`ADR-0011` Opção A).** `2026` é o holdout virgem (nunca lido); `2025` é
+  avaliação **provisória** truncada em `semana_epi <= 44` enquanto `G4 > 10%` (`37,95%`).
 - **Credenciais** (BigQuery, ANA) vivem em `.env` local, fora do Git.
 
 ---
@@ -204,10 +211,10 @@ domain → ingestion → geo → hydrology → demand → readiness → audit �
 
 | Gate | Critério |
 | :--- | :--- |
-| `ruff` | lint + regras de segurança (`S`) em `src`, `tests`, `scripts` |
-| `mypy` | tipagem estrita em 100% de `src` |
-| `check_constraints.py` | sem `warnings.filterwarnings("ignore")`, `except: pass`, `allow_pickle`, supressões |
-| `pytest` | `183` testes rápidos, cobertura `84,9%` (piso `80%`) |
+| `ruff` | lint + regras de segurança (`S`) em `src`, `tests`, `scripts` (`0` violações) |
+| `mypy` | tipagem estrita em 100% de `src` (`79` arquivos, `0` erros) |
+| `check_constraints.py` | sem `warnings.filterwarnings("ignore")`, `except: pass`, `allow_pickle`, supressões (`133` arq.) |
+| `pytest` | `288` testes determinísticos (`1` desmarcado BigQuery), cobertura `86,04%` (piso `80%`) |
 | `C-07` | `import previsao_leitos` sem rede, GPU ou variáveis de ambiente |
 | `pip-audit` / `gitleaks` | zero vulnerabilidades conhecidas e zero segredos no histórico |
 | `uv sync --frozen` | lock reproduzível em CPU (`--extra cpu`) |
@@ -221,9 +228,12 @@ entradas e versões de ambiente.
 
 | Documento | Finalidade |
 | :--- | :--- |
-| **[Mapa de Progresso](docs/PROGRESSO.md)** | Etapas, features e status com marcação de progresso |
+| **[Mapa de Progresso](docs/PROGRESSO.md)** | Etapas, features (`F00–F50`) e status com marcação de progresso |
+| **[Release v2.0.0](docs/RELEASES/v2.0.0.md)** | Notas da release: `v20_clean_baseline`, `ADR-0012` e saneamento Onda 1 |
+| **[Relatório Técnico v2.0.0 (PDF)](docs/RELEASES/v2.0.0-relatorio-tecnico/Relatorio_Tecnico_Previsao_de_Leitos_v2_0_0.pdf)** | 6 capítulos, 9 figuras 300 DPI, 6-fold vs. 7-fold, Onda 2/SRAG e contrafactuais `BSTS`/`SimPy` |
 | **[Release v1.4.0](docs/RELEASES/v1.4.0.md)** | Notas da release: régua de backtest, diagnóstico de fase e infraestrutura ENSO |
 | **[Dossiê Master v1.4.0 (PDF)](docs/RELEASES/v1.4.0-dossie/relatorio_execucao_completo.pdf)** | Marco M1: 6 capítulos, scorecard de higiene, contrafactuais `SimPy` e pontos pendentes |
+| **[Features F48–F50 (Onda 1)](docs/features/50-baseline-limpo-v20-e-relatorio-pdf.md)** | Saneamento `M1–M12`, `D1–D5`, `H1`, `C-09` e `v20_clean_baseline` |
 | **[Release v1.3.0](docs/RELEASES/v1.3.0.md)** | Benchmark executável, paralelismo e GPU |
 | **[Benchmark — Documentação](docs/benchmark/README.md)** | Metodologia, catálogo de métricas, erro percentual, rubrica A–D e cartões |
 | **[Feature F24 — Fontes ENSO e vintage](docs/features/24-enso-fontes-e-vintage.md)** | RONI, BOM semanal, SOI e o risco de revisão (`33,3%` de discordância de regime desde 2015) |
@@ -246,7 +256,7 @@ entradas e versões de ambiente.
 | **[Features F00–F08](docs/features/)** | Fundação, ingestão, geo, hidrologia, demanda, prontidão, auditoria, CLI e plano V2 |
 | **[Relatório de modelagem (narrativa)](docs/RELATORIO_MODELAGEM_ENCHENTES.md)** | Fases, variáveis e experimentos na visão da equipe de modelagem |
 | **[Catálogo de Dados](docs/data-catalog.md)** | 14 fontes oficiais e critérios de seleção |
-| **[ADRs](docs/adr/)** | Decisões científicas e arquiteturais (`0001`–`0007`) |
+| **[ADRs](docs/adr/)** | Decisões científicas e arquiteturais (`0001`–`0012`) |
 | **[Glossário](GLOSSARY-MAP.md)** | Terminologia canônica por contexto delimitado |
 | **[Padrões de Qualidade](CONSTRAINTS.md)** | Regras mecânicas de engenharia, segurança e privacidade |
 | **[PERF.md](PERF.md)** · **[CHANGELOG.md](CHANGELOG.md)** | Medições antes/depois e histórico de mudanças |
@@ -262,7 +272,7 @@ Se este material apoiar sua pesquisa, cite a release:
   title        = {Previsão de Leitos Hospitalares sob Risco de Enchentes},
   author       = {{Equipe Previsão de Leitos}},
   year         = {2026},
-  version      = {1.4.0},
+  version      = {2.0.0},
   license      = {MIT},
   url          = {https://github.com/eduardorwll/Previsao-de-leitos}
 }
