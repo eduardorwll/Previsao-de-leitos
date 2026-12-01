@@ -450,7 +450,7 @@ def _render_html_from_dossier(
     )
 
 
-def _render_pdf_via_chromium(html_path: Path, pdf_path: Path) -> bool:
+def render_pdf_via_chromium(html_path: Path, pdf_path: Path) -> bool:
     chromium_bin = (
         shutil.which("chromium")
         or shutil.which("chromium-browser")
@@ -686,7 +686,7 @@ def compile_execution_dossier(
 
     pdf_ok = False
     if prefer_chromium:
-        pdf_ok = _render_pdf_via_chromium(html_path, pdf_path)
+        pdf_ok = render_pdf_via_chromium(html_path, pdf_path)
     if not pdf_ok:
         _render_pdf_fallback_matplotlib(
             title=f"Previsão de Leitos — Dossiê Científico ({run_id})",

@@ -18,15 +18,36 @@ CodigoUF = NewType("CodigoUF", str)
 
 _CNES_RE = re.compile(r"^\d{7}$")
 _IBGE_7_RE = re.compile(r"^\d{7}$")
-_VALID_UF_CODES: frozenset[str] = frozenset(
-    {
-        "11", "12", "13", "14", "15", "16", "17",
-        "21", "22", "23", "24", "25", "26", "27", "28", "29",
-        "31", "32", "33", "35",
-        "41", "42", "43",
-        "50", "51", "52", "53",
-    }
-)
+UF_CODE_TO_SIGLA: dict[str, str] = {
+    "11": "RO",
+    "12": "AC",
+    "13": "AM",
+    "14": "RR",
+    "15": "PA",
+    "16": "AP",
+    "17": "TO",
+    "21": "MA",
+    "22": "PI",
+    "23": "CE",
+    "24": "RN",
+    "25": "PB",
+    "26": "PE",
+    "27": "AL",
+    "28": "SE",
+    "29": "BA",
+    "31": "MG",
+    "32": "ES",
+    "33": "RJ",
+    "35": "SP",
+    "41": "PR",
+    "42": "SC",
+    "43": "RS",
+    "50": "MS",
+    "51": "MT",
+    "52": "GO",
+    "53": "DF",
+}
+_VALID_UF_CODES: frozenset[str] = frozenset(UF_CODE_TO_SIGLA)
 
 
 @dataclass(frozen=True, order=True)

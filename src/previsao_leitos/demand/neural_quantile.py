@@ -18,9 +18,9 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from previsao_leitos.demand.models import (
+from previsao_leitos.demand.quantiles import (
     QUANTILE_LEVELS,
-    _enforce_non_crossing_non_negative,
+    enforce_non_crossing_non_negative,
 )
 from previsao_leitos.domain import DataContractError
 
@@ -137,6 +137,6 @@ class NeuralQuantileForecaster:
         with torch.no_grad():
             pred = model(torch.tensor(x_norm, dtype=torch.float32, device=device)).cpu().numpy()
         pred = pred * self._y_std + self._y_mean
-        return _enforce_non_crossing_non_negative(
+        return enforce_non_crossing_non_negative(
             pred[:, 0], pred[:, 1], pred[:, 2], pred[:, 3]
         )

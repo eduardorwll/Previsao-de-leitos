@@ -19,11 +19,11 @@ import polars as pl
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import Ridge
 
-from previsao_leitos.demand.models import (
+from previsao_leitos.demand.models import NegativeBinomialHurdleForecaster
+from previsao_leitos.demand.quantiles import (
     QUANTILE_LEVELS,
     DemandForecaster,
-    NegativeBinomialHurdleForecaster,
-    _enforce_non_crossing_non_negative,
+    enforce_non_crossing_non_negative,
 )
 from previsao_leitos.domain import DataContractError
 
@@ -393,7 +393,7 @@ class OrthogonalTwoStageOccupancyForecaster:
         loc_count = comp.point_beds
         scale = self._heteroscedastic_scale(comp.capacity)
 
-        return _enforce_non_crossing_non_negative(
+        return enforce_non_crossing_non_negative(
             loc_count + scale * self._scale_quantiles[0.10],
             loc_count + scale * self._scale_quantiles[0.50],
             loc_count + scale * self._scale_quantiles[0.90],

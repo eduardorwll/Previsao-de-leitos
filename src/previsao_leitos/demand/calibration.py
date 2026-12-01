@@ -7,7 +7,10 @@ from collections.abc import Sequence
 import numpy as np
 import polars as pl
 
-from previsao_leitos.demand.models import DemandForecaster, _enforce_non_crossing_non_negative
+from previsao_leitos.demand.quantiles import (
+    DemandForecaster,
+    enforce_non_crossing_non_negative,
+)
 from previsao_leitos.domain import DataContractError
 
 
@@ -124,4 +127,4 @@ class ConformalFloodCalibrator:
         p50 = raw["pred_p50"].to_numpy().astype(np.float64)
         p90 = raw["pred_p90"].to_numpy().astype(np.float64) + scale * self._q_high_90
         p95 = raw["pred_p95"].to_numpy().astype(np.float64) + scale * self._q_high_95
-        return _enforce_non_crossing_non_negative(p10, p50, p90, p95)
+        return enforce_non_crossing_non_negative(p10, p50, p90, p95)

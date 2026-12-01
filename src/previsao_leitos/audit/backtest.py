@@ -25,16 +25,14 @@ import polars as pl
 from previsao_leitos.audit.metrics import compute_xcorr_lag, pinball_loss
 from previsao_leitos.audit.model_benchmark import delta_skill, run_benchmark
 from previsao_leitos.demand.modeling import (
-    PROVISIONAL_2025_MAX_WEEK,
     CapacityBasis,
     CapacityFallback,
     ModelingSplits,
     make_modeling_splits,
 )
-from previsao_leitos.domain import DataContractError
-from previsao_leitos.geo import SplitPolicy
+from previsao_leitos.demand.quantiles import SHOCK_COL as _SHOCK_COL
+from previsao_leitos.domain import PROVISIONAL_2025_MAX_WEEK, DataContractError, SplitPolicy
 
-_SHOCK_COL = "prob_enchente_f03_oof"
 _EVENT_THRESHOLD = 0.50
 _MIN_REGION_ROWS = 5
 
@@ -364,7 +362,7 @@ def run_rolling_backtest(
             candidates=candidates,
             n_boot=n_boot,
             seed=seed,
-            include_ratchet=True,
+            include_ratchet=False,
         )
         fold_frames.append(evaluate_fold(splits, result, run_id=run_id))
         prediction_frames.append(

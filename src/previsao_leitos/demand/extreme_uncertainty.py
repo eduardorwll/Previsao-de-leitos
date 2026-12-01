@@ -17,7 +17,10 @@ import numpy as np
 import polars as pl
 from scipy.stats import genpareto
 
-from previsao_leitos.demand.models import DemandForecaster, _enforce_non_crossing_non_negative
+from previsao_leitos.demand.quantiles import (
+    DemandForecaster,
+    enforce_non_crossing_non_negative,
+)
 from previsao_leitos.domain import DataContractError
 
 
@@ -184,7 +187,7 @@ class MondrianEnsoConformalCalibrator:
         p50 = raw["pred_p50"].to_numpy().astype(np.float64)
         p90 = raw["pred_p90"].to_numpy().astype(np.float64) + q90_vec
         p95 = raw["pred_p95"].to_numpy().astype(np.float64) + q95_vec
-        return _enforce_non_crossing_non_negative(p10, p50, p90, p95)
+        return enforce_non_crossing_non_negative(p10, p50, p90, p95)
 
 
 @dataclass(frozen=True)

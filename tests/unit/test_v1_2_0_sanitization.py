@@ -20,8 +20,8 @@ from previsao_leitos.audit.data_hygiene import (
 )
 from previsao_leitos.audit.dossier_compiler import (
     _render_html_from_dossier,
-    _render_pdf_via_chromium,
     compile_execution_dossier,
+    render_pdf_via_chromium,
 )
 from previsao_leitos.audit.enso_what_if import (
     DEFAULT_ENSO_SCENARIOS,
@@ -714,7 +714,7 @@ def test_chromium_pdf_renderer_passes_no_header_flags_and_wide_table_uses_compac
     html_p = tmp_path / "doc.html"
     pdf_p = tmp_path / "doc.pdf"
     html_p.write_text("<html><body>ok</body></html>", encoding="utf-8")
-    assert _render_pdf_via_chromium(html_p, pdf_p) is True
+    assert render_pdf_via_chromium(html_p, pdf_p) is True
     assert "--no-pdf-header-footer" in captured_cmd
     assert "--print-to-pdf-no-header" in captured_cmd
 

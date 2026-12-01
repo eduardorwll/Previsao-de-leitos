@@ -209,7 +209,7 @@ Gerado a partir de <strong>{run_dir.name}</strong>.</footer>
     html_path = run_dir / "relatorio_backtest.html"
     html_path.write_text(body, encoding="utf-8")
     pdf_path = run_dir / pdf_name
-    if not _benchmark_report._render_pdf_via_chromium(html_path, pdf_path):
+    if not _benchmark_report.render_pdf_via_chromium(html_path, pdf_path):
         raise RuntimeError("Chromium indisponível para gerar o PDF do backtest.")
     return html_path, pdf_path
 

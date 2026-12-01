@@ -463,6 +463,8 @@ def _run_targets_parallel(
                 command.append("--allow-holdout")
             if getattr(args, "eval_max_week", None) is not None:
                 command.extend(["--eval-max-week", str(args.eval_max_week)])
+            if getattr(args, "admissions_momentum", False):
+                command.append("--admissions-momentum")
             process = subprocess.Popen(  # noqa: S603 - comando montado internamente
                 command,
                 env=env,
@@ -576,6 +578,7 @@ def _cmd_benchmark(args: argparse.Namespace) -> int:
                     eval_year=args.eval_year,
                     allow_holdout=args.allow_holdout,
                     eval_max_week=getattr(args, "eval_max_week", None),
+                    admissions_momentum=bool(getattr(args, "admissions_momentum", False)),
                 )
             except DataContractError as exc:
                 print(f"[erro] {spec.key}: {exc}")
@@ -869,7 +872,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
         render_model_cards,
         render_report,
     )
-    from previsao_leitos.demand.modeling import TARGET_SPECS
+    from previsao_leitos.demand.modeling import ALL_TARGET_SPECS
 
     run_dir = Path(args.output_dir) / args.run_id
     metrics_path = run_dir / "benchmark.csv"
@@ -878,16 +881,17 @@ def _cmd_report(args: argparse.Namespace) -> int:
         return 2
     metrics = pl.read_csv(metrics_path)
     available = set(metrics["target"].unique().to_list())
-    targets = [key for key in TARGET_SPECS if key in available]
+    targets = [key for key in ALL_TARGET_SPECS if key in available]
     if not targets:
         print("[erro] nenhum alvo reconhecido em benchmark.csv")
         return 2
     models = sorted({str(m) for m in metrics["candidate"].unique().to_list()})
-    build_figures(run_dir, target_labels={t: TARGET_SPECS[t].label for t in targets})
-    render_model_cards(run_dir, target_labels={t: TARGET_SPECS[t].label for t in targets})
+    target_labels = {t: ALL_TARGET_SPECS[t].label for t in targets}
+    build_figures(run_dir, target_labels=target_labels)
+    render_model_cards(run_dir, target_labels=target_labels)
     _, pdf_path = render_report(
         run_dir,
-        target_labels={t: TARGET_SPECS[t].label for t in targets},
+        target_labels=target_labels,
         eval_year=args.eval_year,
         models_requested=models,
     )

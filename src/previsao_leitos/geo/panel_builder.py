@@ -9,17 +9,8 @@ import numpy as np
 import polars as pl
 
 from previsao_leitos.domain import DataContractError, LeakageViolationError
+from previsao_leitos.domain import SplitPolicy as SplitPolicy
 from previsao_leitos.geo.calendar_grid import build_ex_ante_distributed_lags
-
-
-@dataclass(frozen=True)
-class SplitPolicy:
-    """Política congelada de partições temporais (ADR-0003)."""
-
-    train_end_year: int = 2022
-    cal_year: int = 2023
-    dev_audit_year: int = 2024
-    holdout_year: int = 2026
 
 
 @dataclass(frozen=True)

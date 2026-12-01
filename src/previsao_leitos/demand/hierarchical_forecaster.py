@@ -20,7 +20,7 @@ from previsao_leitos.demand.hierarchical_bayes import (
     fit_hierarchical_bayes,
     validate_hierarchical_panel,
 )
-from previsao_leitos.demand.models import _enforce_non_crossing_non_negative
+from previsao_leitos.demand.quantiles import enforce_non_crossing_non_negative
 from previsao_leitos.domain import DataContractError
 
 _QUANTILE_LEVELS: tuple[float, ...] = (0.10, 0.50, 0.90, 0.95)
@@ -160,4 +160,4 @@ class HierarchicalBayesForecaster:
         quantiles = [
             np.mean(stats.nbinom.ppf(q, n_disp, prob), axis=0) for q in _QUANTILE_LEVELS
         ]
-        return _enforce_non_crossing_non_negative(*quantiles)
+        return enforce_non_crossing_non_negative(*quantiles)

@@ -14,7 +14,7 @@ from collections.abc import Sequence
 import numpy as np
 import polars as pl
 
-from previsao_leitos.demand.models import _enforce_non_crossing_non_negative
+from previsao_leitos.demand.quantiles import enforce_non_crossing_non_negative
 from previsao_leitos.domain import DataContractError
 
 _QUANTILE_LEVELS: tuple[float, ...] = (0.10, 0.50, 0.90, 0.95)
@@ -62,7 +62,7 @@ class _AnchorResidualBaseline:
         q10_off = min(0.0, self._residual_quantiles[0.10])
         q90_off = max(0.0, self._residual_quantiles[0.90])
         q95_off = max(q90_off, self._residual_quantiles[0.95])
-        return _enforce_non_crossing_non_negative(
+        return enforce_non_crossing_non_negative(
             anchor + q10_off,
             anchor,
             anchor + q90_off,

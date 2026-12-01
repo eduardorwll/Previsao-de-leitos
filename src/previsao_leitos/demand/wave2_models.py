@@ -20,24 +20,18 @@ import polars as pl
 from scipy.optimize import minimize
 
 from previsao_leitos.demand.models import (
-    QUANTILE_LEVELS,
     ExogenousDeltaForecaster,
     QuantileGBDTForecaster,
-    _enforce_non_crossing_non_negative,
-    _entity_col,
+)
+from previsao_leitos.demand.quantiles import (
+    MONOTONE_POSITIVE_PREFIXES as _DEFAULT_MONO_POS,
+)
+from previsao_leitos.demand.quantiles import (
+    QUANTILE_LEVELS,
+    enforce_non_crossing_non_negative,
+    entity_col,
 )
 from previsao_leitos.domain import DataContractError
-
-_DEFAULT_MONO_POS: tuple[str, ...] = (
-    "chuva_sem_mm",
-    "chuva_montante_multihop",
-    "api_max_sem",
-    "remanso_lagunar_idx",
-    "exposicao_aterro_ativa",
-    "prob_enchente_f03",
-    "severidade_hidro_f03",
-    "el_nino_intensity",
-)
 
 
 class ConstrainedMonotonicRidgeForecaster:
@@ -148,7 +142,7 @@ class ConstrainedMonotonicRidgeForecaster:
         z_ev = (x_ev - self._mean) / self._std
         a_ev = np.hstack([np.ones((z_ev.shape[0], 1), dtype=np.float64), z_ev])
         center = y_orig + (a_ev @ self._coef)
-        return _enforce_non_crossing_non_negative(
+        return enforce_non_crossing_non_negative(
             center + self._res_quantiles[0.10],
             center + self._res_quantiles[0.50],
             center + self._res_quantiles[0.90],
@@ -162,7 +156,7 @@ def _causal_innovation_series(df: pl.DataFrame, *, lag_steps: int = 2) -> np.nda
     Usa apenas `y_origin` (conhecido em `t_0`) e `y_roll12` (média móvel causal `<= t_0`):
     ``e_t = |y_origin_t - y_origin_{t-lag}| / max(y_roll12_t, 1.0)``.
     """
-    entity = _entity_col(df)
+    entity = entity_col(df)
     keys = [entity, "target_ano_epi", "target_semana_epi"]
     scale_col = "y_roll12" if "y_roll12" in df.columns else "y_origin"
     ordered = (
@@ -191,7 +185,7 @@ def _causal_cusum_scores(
     slack: float = 0.5,
 ) -> np.ndarray:
     """Calcula escore CUSUM/EWMA causal por entidade sem usar informação futura."""
-    entity = _entity_col(df)
+    entity = entity_col(df)
     keys = [entity, "target_ano_epi", "target_semana_epi"]
     innov = _causal_innovation_series(df, lag_steps=2)
     z = (innov - mu) / max(sigma, 1e-6)
@@ -343,7 +337,7 @@ class ChangePointStackedAgaciForecaster:
             eval_df, target_col=target_col, year_col=year_col, week_col=week_col
         )
         p50 = self._blend_p50(eval_df, q["pred_p50"].to_numpy().astype(np.float64))
-        return _enforce_non_crossing_non_negative(
+        return enforce_non_crossing_non_negative(
             q["pred_p10"].to_numpy().astype(np.float64),
             p50,
             q["pred_p90"].to_numpy().astype(np.float64),
@@ -353,7 +347,7 @@ class ChangePointStackedAgaciForecaster:
     def predict_quantiles(self, df: pl.DataFrame) -> pl.DataFrame:
         q = self._agaci.predict_quantiles(df)
         p50 = self._blend_p50(df, q["pred_p50"].to_numpy().astype(np.float64))
-        return _enforce_non_crossing_non_negative(
+        return enforce_non_crossing_non_negative(
             q["pred_p10"].to_numpy().astype(np.float64),
             p50,
             q["pred_p90"].to_numpy().astype(np.float64),

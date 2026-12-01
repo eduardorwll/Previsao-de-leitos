@@ -15,9 +15,9 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from previsao_leitos.demand.models import (
+from previsao_leitos.demand.quantiles import (
     DemandForecaster,
-    _enforce_non_crossing_non_negative,
+    enforce_non_crossing_non_negative,
 )
 from previsao_leitos.domain import DataContractError
 
@@ -114,7 +114,7 @@ class EnsembleForecaster:
             predictions = model.predict_quantiles(df)
             for col in _QUANTILE_COLS:
                 stacked[col] += weight * predictions[col].to_numpy().astype(np.float64)
-        return _enforce_non_crossing_non_negative(
+        return enforce_non_crossing_non_negative(
             stacked["pred_p10"],
             stacked["pred_p50"],
             stacked["pred_p90"],

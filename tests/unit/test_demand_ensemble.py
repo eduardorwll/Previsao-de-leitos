@@ -7,7 +7,7 @@ import polars as pl
 import pytest
 
 from previsao_leitos.demand.ensemble import EnsembleForecaster
-from previsao_leitos.demand.models import _enforce_non_crossing_non_negative
+from previsao_leitos.demand.quantiles import enforce_non_crossing_non_negative
 from previsao_leitos.domain import DataContractError
 
 
@@ -25,7 +25,7 @@ class _ConstantForecaster:
 
     def predict_quantiles(self, df: pl.DataFrame) -> pl.DataFrame:
         base = np.full(df.height, self._value)
-        return _enforce_non_crossing_non_negative(base - 1, base, base + 1, base + 2)
+        return enforce_non_crossing_non_negative(base - 1, base, base + 1, base + 2)
 
 
 def _frame(n: int = 6, target: float = 10.0) -> pl.DataFrame:

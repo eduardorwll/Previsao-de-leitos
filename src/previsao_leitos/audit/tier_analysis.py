@@ -22,8 +22,7 @@ from scipy.stats import spearmanr
 from sklearn.linear_model import HuberRegressor
 
 from previsao_leitos.audit.metrics import compute_xcorr_lag
-from previsao_leitos.domain import DataContractError
-from previsao_leitos.geo import SplitPolicy
+from previsao_leitos.domain import PROVISIONAL_2025_MAX_WEEK, DataContractError, SplitPolicy
 
 TIER_LABELS: dict[str, str] = {
     "Tier 0": "Sem oferta no alvo (excluída RECORD)",
@@ -290,7 +289,7 @@ def evaluate_predictions_by_tier(
     *,
     target: str,
     models: Sequence[str] = ("gbdt_agaci", "persistencia"),
-    eval_max_week_2025: int = 44,
+    eval_max_week_2025: int = PROVISIONAL_2025_MAX_WEEK,
     holdout_year: int | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Avalia previsões por região e agrega por Tier ex-ante (sem vazamento)."""

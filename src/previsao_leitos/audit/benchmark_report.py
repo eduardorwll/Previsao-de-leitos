@@ -32,7 +32,7 @@ from previsao_leitos.audit.comparison_plots import (
     plot_region_grid,
     plot_residuals_by_region,
 )
-from previsao_leitos.audit.dossier_compiler import _render_pdf_via_chromium
+from previsao_leitos.audit.dossier_compiler import render_pdf_via_chromium
 from previsao_leitos.audit.pending_items import render_pending_items_html
 from previsao_leitos.demand.modeling import TARGET_SPECS
 
@@ -41,10 +41,10 @@ _DISCLAIMER = "Not for patient care or live clinical use"
 __all__ = [
     "_CSS",
     "_figure",
-    "_render_pdf_via_chromium",
     "_table",
     "build_figures",
     "mirror_to_downloads",
+    "render_pdf_via_chromium",
     "render_report",
     "sha256_of",
 ]
@@ -552,7 +552,7 @@ Pesquisa aberta — {_DISCLAIMER} | LGPD n &lt; 5.
     html_path = run_dir / "relatorio_benchmark_leitos.html"
     html_path.write_text(body, encoding="utf-8")
     pdf_path = run_dir / pdf_name
-    if not _render_pdf_via_chromium(html_path, pdf_path):
+    if not render_pdf_via_chromium(html_path, pdf_path):
         raise RuntimeError(
             "Chromium indisponível para gerar o PDF editorial. "
             "Instale chromium/google-chrome ou use o HTML gerado."

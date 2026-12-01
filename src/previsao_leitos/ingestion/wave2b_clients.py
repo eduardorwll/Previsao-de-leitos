@@ -209,7 +209,7 @@ class AnaHidrowebClient:
         self,
         *,
         station_codes: Sequence[str],
-        bacia_id: str = "guaiba",
+        bacia_id: str = "guaiba_capital",
         cota_inundacao_cm: float = 300.0,
         allow_zenodo_fallback: bool = True,
     ) -> AnaStationFetchResult:

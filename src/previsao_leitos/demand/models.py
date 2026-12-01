@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Any
 
 import numpy as np
 import polars as pl
@@ -11,41 +11,25 @@ import statsmodels.api as sm
 from scipy import stats
 from sklearn.ensemble import HistGradientBoostingRegressor
 
+from previsao_leitos.demand.quantiles import (
+    MONOTONE_POSITIVE_PREFIXES,
+)
+from previsao_leitos.demand.quantiles import (
+    QUANTILE_COL_NAMES as QUANTILE_COL_NAMES,
+)
+from previsao_leitos.demand.quantiles import (
+    QUANTILE_LEVELS as QUANTILE_LEVELS,
+)
+from previsao_leitos.demand.quantiles import (
+    DemandForecaster as DemandForecaster,
+)
+from previsao_leitos.demand.quantiles import (
+    enforce_non_crossing_non_negative as _enforce_non_crossing_non_negative,
+)
+from previsao_leitos.demand.quantiles import (
+    entity_col as _entity_col,
+)
 from previsao_leitos.domain import DataContractError
-
-QUANTILE_LEVELS: tuple[float, ...] = (0.10, 0.50, 0.90, 0.95)
-QUANTILE_COL_NAMES: tuple[str, ...] = ("pred_p10", "pred_p50", "pred_p90", "pred_p95")
-
-
-class DemandForecaster(Protocol):
-    """Interface unificada de modelos probabilísticos ex-ante (quantis P10/P50/P90/P95)."""
-
-    @property
-    def model_name(self) -> str: ...
-
-    def fit(self, train_df: pl.DataFrame, feature_cols: Sequence[str]) -> DemandForecaster: ...
-
-    def predict_quantiles(self, df: pl.DataFrame) -> pl.DataFrame: ...
-
-
-def _enforce_non_crossing_non_negative(
-    q10: np.ndarray,
-    q50: np.ndarray,
-    q90: np.ndarray,
-    q95: np.ndarray,
-) -> pl.DataFrame:
-    """Garante 0 <= P10 <= P50 <= P90 <= P95 por ordenação monotônica linha a linha."""
-    stacked = np.vstack([q10, q50, q90, q95]).T
-    stacked = np.maximum(0.0, stacked)
-    stacked.sort(axis=1)
-    return pl.DataFrame(
-        {
-            "pred_p10": stacked[:, 0],
-            "pred_p50": stacked[:, 1],
-            "pred_p90": stacked[:, 2],
-            "pred_p95": stacked[:, 3],
-        }
-    )
 
 
 class QuantileGBDTForecaster:
@@ -188,32 +172,14 @@ class StackedDeltaForecaster:
     ) -> None:
         self._weights = tuple(float(w) for w in weights)
         self._anchored = QuantileGBDTForecaster(
-            monotone_positive_prefixes=(
-                "chuva_sem_mm",
-                "chuva_montante_multihop",
-                "api_max_sem",
-                "remanso_lagunar_idx",
-                "exposicao_aterro_ativa",
-                "prob_enchente_f03_oof",
-                "severidade_hidro_f03_oof",
-                "el_nino_intensity",
-            ),
+            monotone_positive_prefixes=MONOTONE_POSITIVE_PREFIXES,
             monotone_negative_prefixes=("frac_floresta",),
             max_iter=max_iter,
             max_depth=max_depth,
             random_state=random_state,
         )
         self._delta = ExogenousDeltaForecaster(
-            monotone_positive_prefixes=(
-                "chuva_sem_mm",
-                "chuva_montante_multihop",
-                "api_max_sem",
-                "remanso_lagunar_idx",
-                "exposicao_aterro_ativa",
-                "prob_enchente_f03_oof",
-                "severidade_hidro_f03_oof",
-                "el_nino_intensity",
-            ),
+            monotone_positive_prefixes=MONOTONE_POSITIVE_PREFIXES,
             monotone_negative_prefixes=("frac_floresta",),
             max_iter=max_iter,
             max_depth=max_depth,
@@ -262,10 +228,6 @@ class StackedDeltaForecaster:
         return _enforce_non_crossing_non_negative(*blended)
 
 
-def _entity_col(df: pl.DataFrame) -> str:
-    return "nome_regiao_saude" if "nome_regiao_saude" in df.columns else "entity"
-
-
 def _rolling_volatility(df: pl.DataFrame, *, window: int = 8) -> pl.DataFrame:
     """Volatilidade causal de `y_origin` por região, alinhada à ordem original das linhas."""
     entity = _entity_col(df)
@@ -307,32 +269,14 @@ class RegimeStackedAgaciForecaster:
         self._vol_qs = tuple(float(q) for q in vol_quantiles)
         self._win = int(vol_window)
         self._anchored = QuantileGBDTForecaster(
-            monotone_positive_prefixes=(
-                "chuva_sem_mm",
-                "chuva_montante_multihop",
-                "api_max_sem",
-                "remanso_lagunar_idx",
-                "exposicao_aterro_ativa",
-                "prob_enchente_f03_oof",
-                "severidade_hidro_f03_oof",
-                "el_nino_intensity",
-            ),
+            monotone_positive_prefixes=MONOTONE_POSITIVE_PREFIXES,
             monotone_negative_prefixes=("frac_floresta",),
             max_iter=max_iter,
             max_depth=max_depth,
             random_state=random_state,
         )
         self._delta = ExogenousDeltaForecaster(
-            monotone_positive_prefixes=(
-                "chuva_sem_mm",
-                "chuva_montante_multihop",
-                "api_max_sem",
-                "remanso_lagunar_idx",
-                "exposicao_aterro_ativa",
-                "prob_enchente_f03_oof",
-                "severidade_hidro_f03_oof",
-                "el_nino_intensity",
-            ),
+            monotone_positive_prefixes=MONOTONE_POSITIVE_PREFIXES,
             monotone_negative_prefixes=("frac_floresta",),
             max_iter=max_iter,
             max_depth=max_depth,

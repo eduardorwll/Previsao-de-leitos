@@ -29,24 +29,13 @@ from previsao_leitos.demand.models import (
     StackedDeltaForecaster,
 )
 from previsao_leitos.demand.neural_quantile import NeuralQuantileForecaster
+from previsao_leitos.demand.quantiles import MONOTONE_POSITIVE_PREFIXES as _GBDT_MONO_POS
 from previsao_leitos.demand.two_stage import OrthogonalTwoStageOccupancyForecaster
 from previsao_leitos.demand.wave2_models import (
     ChangePointStackedAgaciForecaster,
     ConstrainedMonotonicRidgeForecaster,
 )
 from previsao_leitos.domain import DataContractError
-
-#: Prefixos monotônicos do GBDT campeão `V1` (ADR-0001: enchente não reduz demanda).
-_GBDT_MONO_POS: tuple[str, ...] = (
-    "chuva_montante_multihop",
-    "chuva_sem_mm",
-    "api_max_sem",
-    "prob_enchente_f03",
-    "severidade_hidro_f03",
-    "remanso_lagunar_idx",
-    "exposicao_aterro_ativa",
-    "el_nino_intensity",
-)
 
 
 class CandidateFactory(Protocol):

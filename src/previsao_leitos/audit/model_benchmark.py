@@ -36,6 +36,7 @@ from previsao_leitos.audit.metrics import (
 )
 from previsao_leitos.demand.modeling import ModelingSplits
 from previsao_leitos.demand.models import DemandForecaster
+from previsao_leitos.demand.quantiles import SHOCK_COL as _SHOCK_COL
 from previsao_leitos.demand.registry import (
     CandidateSpec,
     champion_spec,
@@ -43,7 +44,6 @@ from previsao_leitos.demand.registry import (
 )
 from previsao_leitos.domain import DataContractError
 
-_SHOCK_COL = "prob_enchente_f03_oof"
 _MIN_ROWS_FOR_REGION_TABLE = 5
 
 

@@ -9,7 +9,6 @@ Fronteira obrigatória: Not for patient care or live clinical use.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,8 +21,13 @@ from previsao_leitos.demand.onset_detector import (
     SRAG_NON_UTI_VINTAGE_COLS,
     attach_srag_non_uti_vintage_features,
 )
-from previsao_leitos.domain import DataContractError
-from previsao_leitos.geo import SplitPolicy
+from previsao_leitos.domain import (
+    PROVISIONAL_2025_MAX_WEEK as PROVISIONAL_2025_MAX_WEEK,
+)
+from previsao_leitos.domain import (
+    DataContractError,
+    SplitPolicy,
+)
 
 DEFAULT_SRAG_VINTAGE_PATH: Path = Path(
     "data/processed/srag_non_uti_region_week_vintage.parquet"
@@ -185,7 +189,6 @@ def resolve_targets(selection: str | Sequence[str]) -> tuple[TargetSpec, ...]:
 
 
 #: Limite provisório de semanas para 2025 enquanto o gate G4 de censura estiver > 10% (ADR-0011).
-PROVISIONAL_2025_MAX_WEEK: int = 44
 
 
 def attach_capacity(
@@ -301,10 +304,7 @@ def make_modeling_splits(
     validate_modeling_panel(panel, spec)
 
     cal_year = eval_year - 1
-    if eval_year <= active_policy.train_end_year + 2:
-        effective_train_end_year = min(active_policy.train_end_year, eval_year - 2)
-    else:
-        effective_train_end_year = eval_year - 2
+    effective_train_end_year = eval_year - 2
     effective_policy = SplitPolicy(
         train_end_year=effective_train_end_year,
         cal_year=cal_year,
@@ -402,12 +402,3 @@ def make_modeling_splits(
         eval_year=eval_year,
         horizon_weeks=horizon_weeks,
     )
-
-
-def summarise_unavailable(reason: str) -> str:
-    """Mensagem padronizada para candidatos que não podem rodar no ambiente."""
-    return f"indisponível: {reason}"
-
-
-def is_finite(value: float) -> bool:
-    return isinstance(value, float) and math.isfinite(value)

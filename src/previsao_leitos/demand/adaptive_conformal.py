@@ -20,7 +20,10 @@ import numpy as np
 import polars as pl
 from sklearn.ensemble import RandomForestRegressor
 
-from previsao_leitos.demand.models import DemandForecaster, _enforce_non_crossing_non_negative
+from previsao_leitos.demand.quantiles import (
+    DemandForecaster,
+    enforce_non_crossing_non_negative,
+)
 from previsao_leitos.domain import DataContractError
 
 
@@ -183,7 +186,7 @@ class AgACIConformalCalibrator:
         p50 = raw["pred_p50"].to_numpy().astype(np.float64)
         p90 = raw["pred_p90"].to_numpy().astype(np.float64) + scale * self._q_high_90
         p95 = raw["pred_p95"].to_numpy().astype(np.float64) + scale * self._q_high_95
-        return _enforce_non_crossing_non_negative(p10, p50, p90, p95)
+        return enforce_non_crossing_non_negative(p10, p50, p90, p95)
 
     def predict_quantiles_online(
         self,
@@ -363,7 +366,7 @@ class AgACIConformalCalibrator:
                 )
             )
 
-        return _enforce_non_crossing_non_negative(out_p10, out_p50, out_p90, out_p95)
+        return enforce_non_crossing_non_negative(out_p10, out_p50, out_p90, out_p95)
 
 
 class SPCIConformalCalibrator:
@@ -580,7 +583,7 @@ class SPCIConformalCalibrator:
             dtype=np.float64,
         )
         q10, q90, q95 = self._predict_qrf_quantiles(x_q)
-        return _enforce_non_crossing_non_negative(
+        return enforce_non_crossing_non_negative(
             p50 + scale * q10,
             p50,
             p50 + scale * q90,
@@ -668,4 +671,4 @@ class SPCIConformalCalibrator:
             ]
             pending.append(step_res)
 
-        return _enforce_non_crossing_non_negative(out_10, p50, out_90, out_95)
+        return enforce_non_crossing_non_negative(out_10, p50, out_90, out_95)

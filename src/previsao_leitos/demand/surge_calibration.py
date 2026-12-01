@@ -23,8 +23,7 @@ import polars as pl
 from scipy.optimize import minimize
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from previsao_leitos.audit.metrics import brier_skill_score, expected_calibration_error
-from previsao_leitos.domain import DataContractError
+from previsao_leitos.domain import DataContractError, brier_skill_score, expected_calibration_error
 
 CalibrationMethod = Literal["auto", "platt", "beta", "none"]
 SurgeDefinition = Literal["relative", "capacity", "either"]

@@ -99,7 +99,7 @@ class CounterfactualReadinessComparison:
     overload_days_saved: int
 
 
-def _resolve_exogenous_flood_days(
+def resolve_exogenous_flood_days(
     weekly_schedule: pl.DataFrame,
     *,
     flood_indicator_col: str | None = "em_cheia_hidro",
@@ -169,7 +169,7 @@ def _run_single_simpy_policy(
     flood_days = (
         flood_days_precomputed
         if flood_days_precomputed is not None
-        else _resolve_exogenous_flood_days(
+        else resolve_exogenous_flood_days(
             weekly_schedule,
             flood_indicator_col=flood_indicator_col,
         )
@@ -408,46 +408,19 @@ def simulate_counterfactual_readiness(
     `weekly_schedule` deve conter colunas `chegadas_semanais` e `previsao_p90_semanal`
     (e opcionalmente `em_cheia_hidro` para ativação exógena de perda de pôlder).
     """
-    required = ("chegadas_semanais", "previsao_p90_semanal")
-    missing = [c for c in required if c not in weekly_schedule.columns]
-    if missing:
-        raise DataContractError(f"Colunas ausentes em weekly_schedule: {missing}")
-    if weekly_schedule.is_empty():
-        raise DataContractError("weekly_schedule vazio em simulate_counterfactual_readiness.")
-
-    rng = np.random.default_rng(seed)
-    daily_urgent: list[int] = []
-    daily_elective: list[int] = []
-    daily_los: list[list[float]] = []
-
-    for arr_w in weekly_schedule["chegadas_semanais"].to_list():
-        daily_rate = max(0.0, float(arr_w)) / 7.0
-        for _ in range(7):
-            n_urg = int(rng.poisson(daily_rate * (1.0 - config.elective_share)))
-            n_elec = int(rng.poisson(daily_rate * config.elective_share))
-            daily_urgent.append(n_urg)
-            daily_elective.append(n_elec)
-            n_tot = max(1, n_urg + n_elec)
-            # LOS com distribuição Gamma (forma=2 -> cauda direita realista)
-            samples = rng.gamma(shape=2.0, scale=config.los_days / 2.0, size=n_tot)
-            daily_los.append([max(0.5, float(x)) for x in samples])
-
-    reactive = _run_single_simpy_policy(
+    stream = generate_crn_scenarios(weekly_schedule, config, seeds=(seed,))[0]
+    reactive = evaluate_policy_on_crn(
         weekly_schedule=weekly_schedule,
         config=config,
         policy_mode="reactive_h0",
-        daily_arrivals_urgent=daily_urgent,
-        daily_arrivals_elective=daily_elective,
-        daily_los_samples=daily_los,
+        stream=stream,
         flood_indicator_col=flood_indicator_col,
     )
-    proactive = _run_single_simpy_policy(
+    proactive = evaluate_policy_on_crn(
         weekly_schedule=weekly_schedule,
         config=config,
         policy_mode="proactive_h2",
-        daily_arrivals_urgent=daily_urgent,
-        daily_arrivals_elective=daily_elective,
-        daily_los_samples=daily_los,
+        stream=stream,
         flood_indicator_col=flood_indicator_col,
     )
 

@@ -37,9 +37,9 @@ from previsao_leitos.readiness.simulator import (
     CrnScenarioStream,
     HospitalReadinessConfig,
     PolicyMode,
-    _resolve_exogenous_flood_days,
     evaluate_policy_on_crn,
     generate_crn_scenarios,
+    resolve_exogenous_flood_days,
 )
 
 # Limites do espaço de decisão: [trigger_occ, hysteresis_close, elective_deferral, surge_beds_frac]
@@ -325,7 +325,7 @@ def optimize_contingency_pareto_front(
         raise DataContractError("n_workers deve ser >= 1.")
 
     t0 = time.perf_counter()
-    flood_days = _resolve_exogenous_flood_days(
+    flood_days = resolve_exogenous_flood_days(
         weekly_schedule, flood_indicator_col=flood_indicator_col
     )
     pred_p90 = tuple(float(v) for v in weekly_schedule["previsao_p90_semanal"].to_list())

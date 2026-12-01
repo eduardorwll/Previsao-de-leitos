@@ -29,23 +29,6 @@ class WeightedBasinEdge:
             )
 
 
-# Topologia hidrográfica simplificada montante -> jusante do Rio Grande do Sul (Ottobacias ANA)
-RS_BASIN_EDGES: tuple[tuple[str, str], ...] = (
-    ("serra_taquari_antas", "taquari_antas"),
-    ("planalto_alto_jacui", "jacui_medio"),
-    ("taquari_antas", "jacui_baixo"),
-    ("jacui_medio", "jacui_baixo"),
-    ("jacui_baixo", "guaiba_capital"),
-    ("cai", "guaiba_capital"),
-    ("sinos", "guaiba_capital"),
-    ("gravatai", "guaiba_capital"),
-    ("guaiba_capital", "lagoa_patos_sul"),
-    ("camaqua", "lagoa_patos_sul"),
-    ("alto_uruguai", "medio_uruguai"),
-    ("medio_uruguai", "fronteira_oeste"),
-    ("ibicui", "fronteira_oeste"),
-)
-
 # Arestas ponderadas com contribuição relativa de vazão e defasagem física de trânsito (semanas)
 RS_BASIN_WEIGHTED_EDGES: tuple[WeightedBasinEdge, ...] = (
     WeightedBasinEdge("serra_taquari_antas", "taquari_antas", weight=1.0, travel_weeks=0),
@@ -63,6 +46,11 @@ RS_BASIN_WEIGHTED_EDGES: tuple[WeightedBasinEdge, ...] = (
     WeightedBasinEdge("alto_uruguai", "medio_uruguai", weight=1.0, travel_weeks=0),
     WeightedBasinEdge("medio_uruguai", "fronteira_oeste", weight=0.65, travel_weeks=1),
     WeightedBasinEdge("ibicui", "fronteira_oeste", weight=0.35, travel_weeks=0),
+)
+
+# Topologia não-ponderada derivada da lista ponderada canônica (fonte única de verdade)
+RS_BASIN_EDGES: tuple[tuple[str, str], ...] = tuple(
+    (edge.src, edge.dst) for edge in RS_BASIN_WEIGHTED_EDGES
 )
 
 ESTUARINE_BACKWATER_BASINS: frozenset[str] = frozenset({"guaiba_capital", "lagoa_patos_sul"})
