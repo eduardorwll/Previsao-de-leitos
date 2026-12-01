@@ -4,6 +4,13 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
 
 ## [Unreleased]
 
+### Planned
+- **Marco `M2` (Holdout `2026` lacrado):** avaliação final única e congelada no holdout prospectivo `2026` após fechamento das competências de `2025` (`G4 <= 10%`) e, na sequência, **Etapa 4 — V2 Brasil** (`Leave-UF-Out` / `Leave-Basin-Out`).
+
+## [2.2.0] — 2026-12-01
+
+Ciclo completo de diagnóstico regional e heterogeneidade (**Features `F53`, `F54` e `F55`**), refatoração arquitetural de grafo acíclico (`untangle-codebase`) e suíte de relatórios editoriais em PDF. Notas em [docs/RELEASES/v2.2.0.md](docs/RELEASES/v2.2.0.md).
+
 ### Added
 - **Feature `F55` — Foco nas 3 Super-Regiões Críticas: Sul, Norte e Metropolitana ([docs/features/55-foco-sul-norte-metropolitana.md](docs/features/55-foco-sul-norte-metropolitana.md), [SPEC-f55](spec/SPEC-f55-sul-norte-metro-focus.md)):**
   - Módulo `src/previsao_leitos/audit/focus_macroregions.py` + testes *Prove-It* `C-09` (`tests/unit/test_focus_macroregions.py`), executor `scripts/run_f55_sul_norte_metro.py` e gerador de PDF `scripts/build_relatorio_f55.py`.
@@ -26,9 +33,6 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
 
 ### Changed
 - **Refatoração Arquitetural (`untangle-codebase` + `codebase-design` + `safe-refactor`):** eliminação do ciclo de pacotes `demand ↔ audit` (criação de `domain/splits.py`, `domain/scoring.py` e unificação de `UF_CODE_TO_SIGLA` em `domain/types.py`), eliminação do ciclo `demand.models ↔ demand.adaptive_conformal` via `demand/quantiles.py`, restauração da garantia *lazy-torch* (`C-07`) em `hydrology/__init__.py` (PEP 562), correção de *drift* na topologia RS em `geo/basin_graph.py` e `ingestion/wave2b_clients.py`, deduplicação CRN em `readiness/simulator.py`, ativação de `--admissions-momentum` e `ALL_TARGET_SPECS` em `cli/main.py` e novos testes de invariantes arquiteturais em `tests/unit/test_architecture_invariants.py`.
-
-### Planned
-- **Marco `M2` (Holdout `2026` lacrado):** avaliação final única e congelada no holdout prospectivo `2026` após fechamento das competências de `2025` (`G4 <= 10%`) e, na sequência, **Etapa 4 — V2 Brasil** (`Leave-UF-Out` / `Leave-Basin-Out`).
 
 ## [2.1.0] — 2026-12-01
 
