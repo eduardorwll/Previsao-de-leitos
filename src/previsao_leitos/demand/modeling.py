@@ -283,6 +283,7 @@ def make_modeling_splits(
     capacity_basis: CapacityBasis = "sus",
     capacity_fallback: CapacityFallback = "demand_mean",
     eval_max_week: int | None = None,
+    extra_feature_cols: Sequence[str] = (),
 ) -> ModelingSplits:
     """Constrói `train`/`cal`/`eval` causais para um alvo, sem tocar no holdout."""
     spec = ALL_TARGET_SPECS[target] if isinstance(target, str) else target
@@ -327,7 +328,13 @@ def make_modeling_splits(
                 f"Momentum de internações pedido, mas faltam {missing_adm} no painel."
             )
         dynamic_cols = (*DYNAMIC_FEATURE_COLS, *ADMISSIONS_MOMENTUM_COLS)
-    extra_cols: tuple[str, ...] = ()
+    extra_cols: tuple[str, ...] = tuple(extra_feature_cols)
+    if extra_cols:
+        missing_extra = [c for c in extra_cols if c not in enriched.columns]
+        if missing_extra:
+            raise DataContractError(
+                f"Colunas extras solicitadas ausentes no painel: {missing_extra}."
+            )
     if srag_non_uti_vintage:
         srag_src = srag_vintage_path or DEFAULT_SRAG_VINTAGE_PATH
         if not srag_src.exists():

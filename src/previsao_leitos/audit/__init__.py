@@ -4,6 +4,10 @@ from previsao_leitos.audit.bsts_counterfactual import (
     PreShockBstsCounterfactual,
     recursive_dynamic_do_intervention,
 )
+from previsao_leitos.audit.catchment_consolidation import (
+    CatchmentConsolidationCriteria,
+    CatchmentGraphConsolidator,
+)
 from previsao_leitos.audit.counterfactual import (
     CounterfactualAccuracyReport,
     NoFloodSyntheticControl,
@@ -114,6 +118,8 @@ __all__ = [
     "RS_MACROREGION_MAP",
     "TIER_LABELS",
     "BootstrapCI",
+    "CatchmentConsolidationCriteria",
+    "CatchmentGraphConsolidator",
     "ChampionChallengerRatchet",
     "CounterfactualAccuracyReport",
     "DataHygieneScorecard",

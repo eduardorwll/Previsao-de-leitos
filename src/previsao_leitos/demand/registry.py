@@ -35,6 +35,11 @@ from previsao_leitos.demand.wave2_models import (
     ChangePointStackedAgaciForecaster,
     ConstrainedMonotonicRidgeForecaster,
 )
+from previsao_leitos.demand.wave4_models import (
+    ConvexMonotonicBlendForecaster,
+    OnlineDriftAgACIForecaster,
+    UtilMondrianAgACICalibrator,
+)
 from previsao_leitos.domain import DataContractError
 
 
@@ -203,6 +208,34 @@ def _hierarchical(*, seed: int = 42) -> DemandForecaster:
     from previsao_leitos.demand.hierarchical_forecaster import HierarchicalBayesForecaster
 
     return HierarchicalBayesForecaster(seed=seed)
+
+
+def _gbdt_drift_agaci(*, seed: int = 42) -> OnlineDriftAgACIForecaster:
+    return OnlineDriftAgACIForecaster(
+        candidate_windows=(4, 8),
+        horizon_weeks=2,
+        max_iter=120,
+        max_depth=5,
+        random_state=seed,
+    )
+
+
+def _gbdt_util_mondrian(*, seed: int = 42) -> UtilMondrianAgACICalibrator:
+    return UtilMondrianAgACICalibrator(
+        base_model=_gbdt_v1(seed=seed),
+        horizon_weeks=2,
+        random_state=seed,
+    )
+
+
+def _convex_gbdt_ridge_agaci(*, seed: int = 42) -> ConvexMonotonicBlendForecaster:
+    return ConvexMonotonicBlendForecaster(
+        horizon_weeks=2,
+        max_iter=120,
+        max_depth=5,
+        ridge_alpha=100.0,
+        random_state=seed,
+    )
 
 
 _CANDIDATES: tuple[CandidateSpec, ...] = (
@@ -378,6 +411,39 @@ _CANDIDATES: tuple[CandidateSpec, ...] = (
         description=(
             "Onda 2 (H5): detector causal online CUSUM/EWMA de mudança de regime "
             "modulando blend P50 com intervalos AgACI."
+        ),
+    ),
+    CandidateSpec(
+        name="gbdt_drift_agaci",
+        family="gbdt+drift-agaci",
+        fit_mode="cal_only",
+        factory=_gbdt_drift_agaci,
+        online=True,
+        description=(
+            "Onda 4 (H9): GBDT monotônico + rastreador causal de deriva em P50 "
+            "(lag>=2, W in {4,8}, theta em cal_df) + AgACI online."
+        ),
+    ),
+    CandidateSpec(
+        name="gbdt_util_mondrian",
+        family="gbdt+util-mondrian-agaci",
+        fit_mode="cal_only",
+        factory=_gbdt_util_mondrian,
+        online=True,
+        description=(
+            "Onda 4 (H11): GBDT monotônico + calibração conformal Mondrian "
+            "por regime de utilização CNES SUS na origem (low/nominal/overflow) + AgACI."
+        ),
+    ),
+    CandidateSpec(
+        name="convex_gbdt_ridge_agaci",
+        family="ensemble-convex+agaci",
+        fit_mode="cal_only",
+        factory=_convex_gbdt_ridge_agaci,
+        online=True,
+        description=(
+            "Onda 4 (H13): combinação convexa ex-ante w*GBDT + (1-w)*RidgeMonotone "
+            "(w em cal_df) com 0 violações ADR-0001 + AgACI online."
         ),
     ),
 )

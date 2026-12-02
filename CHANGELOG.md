@@ -4,6 +4,12 @@ Histórico de mudanças orientado ao impacto para pesquisadores e mantenedores (
 
 ## [Unreleased]
 
+### Added
+- **Feature `F56` — Onda 4: Hipóteses Pré-Registradas `H9`–`H13` ([docs/features/56-onda4-hipoteses-h9-h13.md](docs/features/56-onda4-hipoteses-h9-h13.md), [SPEC-f56](spec/SPEC-f56-wave4-drift-queue-catchment-blend.md)):**
+  - Módulos `src/previsao_leitos/demand/wave4_models.py` (`OnlineDriftAgACIForecaster`, `attach_queue_and_headroom_features`, `UtilMondrianAgACICalibrator`, `ConvexMonotonicBlendForecaster`), `src/previsao_leitos/audit/catchment_consolidation.py` (`CatchmentGraphConsolidator`), candidatos opt-in em `demand/registry.py`, provas `C-09` em `tests/unit/test_wave4_h9_h13.py`, executor `scripts/run_f56_wave4.py` e gerador de PDF `scripts/build_relatorio_f56.py`.
+  - **Resultados na catraca (`2019–2024` + `2025 <= 44`, `0` violações `ADR-0001`, `zero_2026_verified = true`):** `0/5` hipóteses promovidas (`gbdt_agaci` preservado como campeão oficial; `wave4_combined = SKIPPED_NO_INDIVIDUAL_WINNER`), falsificando `+Headroom CNES_EXIST` (`+0,491%` UTI Adulto / `+0,745%` UTI Total) e isolando três sinais em zona de quase-aprovação: `H10 +Little` (`+0,0287 ΔR²`, `−1,368%` MASE UTI), `H12 W_ref 30→23` (`5/6` folds UTI, `−1,004%`, massa `9,31e-10`, falhou `2025*` por `+0,130%`) e `H13` Blend Convexo (`6/6` folds Respiratório `−0,961%`, `+0,0288 ΔR²`, e `−2,232%` em UTI `2025 <= 44`); `H11` passou o gate em Clínico (`80,96%`, `−4,33%` largura), mas sub-cobriu o regime `low` em UTI (`69,21%`).
+  - **Relatório PDF Editorial F56 (`9` páginas, `9` figuras 300 DPI Okabe-Ito):** [docs/RELEASES/f56-onda4-hipoteses/Relatorio_F56_Onda4_Hipoteses_H9_H13_RS.pdf](docs/RELEASES/f56-onda4-hipoteses/Relatorio_F56_Onda4_Hipoteses_H9_H13_RS.pdf).
+
 ### Planned
 - **Marco `M2` (Holdout `2026` lacrado):** avaliação final única e congelada no holdout prospectivo `2026` após fechamento das competências de `2025` (`G4 <= 10%`) e, na sequência, **Etapa 4 — V2 Brasil** (`Leave-UF-Out` / `Leave-Basin-Out`).
 
